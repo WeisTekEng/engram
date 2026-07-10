@@ -1,0 +1,6 @@
+name: engram
+version: 1.0.0
+description: "Engram — 5-layer semantic memory server with ChromaDB. Auto-injects context before each turn, syncs conversations to episodic memory, and provides search/remember/forget tools."
+hooks:
+  - on_memory_write
+  - on_session_end
