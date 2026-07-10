@@ -103,16 +103,39 @@ export async function fetchHotCache(): Promise<{ items: string[]; total: number 
 // ── Metrics ──
 
 interface MetricsData {
-  total_queries: number;
-  hit_rate: number;
-  hits: number;
-  misses: number;
-  avg_score: number;
-  min_score: number;
-  max_score: number;
-  median_score: number;
-  category_distribution: Record<string, number>;
-  recent_queries: { ts: number; query: string; count: number; top_score: number; categories: string[] }[];
+  recall: {
+    total_queries: number;
+    hit_rate: number;
+    hits: number;
+    misses: number;
+    avg_score: number;
+    min_score: number;
+    max_score: number;
+    median_score: number;
+    category_distribution: Record<string, number>;
+    recent_queries: { ts: number; query: string; count: number; top_score: number; categories: string[] }[];
+  };
+  remember: {
+    remember_total: number;
+    remember_merged: number;
+    merge_rate: number;
+  };
+  skill_search: {
+    total_skill_searches: number;
+    avg_score: number;
+    recent_skill_searches: { ts: number; query: string; count: number; top_score: number }[];
+  };
+  skill_index: {
+    total_index_ops: number;
+    avg_indexed: number;
+    avg_skipped: number;
+    avg_duration_sec: number;
+    last_index?: { ts: number; count: number; skipped: number; duration_sec: number };
+  };
+  layer_operations: Record<string, number>;
+  endpoints: Record<string, number>;
+  errors: Record<string, number>;
+  request_rate_1m: number;
 }
 
 export async function fetchMetrics(): Promise<MetricsData> {
@@ -172,4 +195,54 @@ export async function searchReflections(query: string): Promise<any[]> {
   });
   const data = await res.json();
   return data.reflections || [];
+}
+
+// ── Memory detail & management ──
+
+export async function fetchMemory(id: string): Promise<any> {
+  const res = await fetch(`${BASE}/memory/${id}`);
+  return res.json();
+}
+
+export async function forgetMemory(id: string): Promise<{ status: string }> {
+  const res = await fetch(`${BASE}/forget`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ memory_id: id }),
+  });
+  return res.json();
+}
+
+export async function searchMemoriesFull(query: string, limit: number = 20, min_score: number = 0.2): Promise<any[]> {
+  const res = await fetch(`${BASE}/recall`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ query, limit, min_score }),
+  });
+  const data = await res.json();
+  const unified: any[] = [...(data.hot_cache || []).map((c: string) => ({ content: c, score: 1.0, layer: 1, category: 'hot_cache' }))];
+  if (data.semantic_hits) {
+    for (const hit of data.semantic_hits) {
+      unified.push({ ...hit, layer: hit.layer || 2 });
+    }
+  }
+  return unified;
+}
+
+export async function fetchDistribution(): Promise<{buckets: Record<string,number>; total:number}> {
+  const res = await fetch(`${BASE}/distribution`);
+  return res.json();
+}
+
+export async function fetchEntities(): Promise<{nodes:any[]; edges:any[]}> {
+  const res = await fetch(`${BASE}/entities`);
+  return res.json();
+}
+
+export async function fetchRelated(id: string): Promise<{memory_id:string; related:any[]; count:number}> {
+  const res = await fetch(`${BASE}/related/${id}`);
+  return res.json();
+}
+
+export async function fetchSessionTimeline(): Promise<{days:any[]}> {
+  const res = await fetch(`${BASE}/sessions/timeline`);
+  return res.json();
 }

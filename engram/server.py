@@ -30,7 +30,16 @@ class _Handler(BaseHTTPRequestHandler):
     _metrics_lock = threading.Lock()
     _metrics_queries: list = []  # list of {ts, query, count, top_score, categories}
     _metrics_remembers: list = []  # list of {ts, merged}
-    _metrics_max_queries = 500   # rolling window
+    _metrics_max_queries = 500   # rolling window for recall queries
+
+    # Expanded metrics
+    _metrics_skill_searches: list = []  # list of {ts, query, count, top_score}
+    _metrics_skill_indexes: list = []  # list of {ts, count, skipped, duration_sec}
+    _metrics_layer_ops: dict = None  # {op_type: count} — lazy-init via defaultdict
+    _endpoint_counts: dict = None  # {path: count} — lazy-init
+    _error_counts: dict = None  # {error_type: count} — lazy-init
+    _request_times: list = []  # list of {ts, path, duration_ms}
+    _metrics_max_skill = 200   # rolling window for skill-related tracking
 
     @classmethod
     def _log_query(cls, query: str, count: int, top_score: float, categories: list):
@@ -47,11 +56,19 @@ class _Handler(BaseHTTPRequestHandler):
 
     @classmethod
     def _get_metrics(cls) -> dict:
+        cls._ensure_lazy_metrics()
+
         with cls._metrics_lock:
             qs = list(cls._metrics_queries)
             rs = list(cls._metrics_remembers)
+            ss = list(cls._metrics_skill_searches)
+            sidx = list(cls._metrics_skill_indexes)
+            epts = dict(cls._endpoint_counts)
+            layer_ops = dict(cls._metrics_layer_ops)
+            errs = dict(cls._error_counts)
+            recent_reqs = list(cls._request_times)
 
-        # Remember metrics always available
+        # -- Remember metrics --
         rem_total = len(rs)
         rem_merged = sum(1 for r in rs if r["merged"])
         remember = {
@@ -60,41 +77,81 @@ class _Handler(BaseHTTPRequestHandler):
             "merge_rate": round(rem_merged / rem_total, 3) if rem_total else 0,
         }
 
+        # -- Memory recall metrics --
         if not qs:
-            return {
+            recall = {
                 "total_queries": 0, "hit_rate": 0, "hits": 0, "misses": 0,
                 "avg_score": 0, "min_score": 0, "max_score": 0, "median_score": 0,
                 "category_distribution": {}, "recent_queries": [],
-                **remember,
+            }
+        else:
+            total = len(qs)
+            hits = sum(1 for q in qs if q["count"] > 0)
+            scores = [q["top_score"] for q in qs]
+            scores.sort()
+            cat_counts = defaultdict(int)
+            for q in qs:
+                for c in q["categories"]:
+                    cat_counts[c] += 1
+            recall = {
+                "total_queries": total,
+                "hit_rate": round(hits / total, 3) if total else 0,
+                "hits": hits,
+                "misses": total - hits,
+                "avg_score": round(sum(q["top_score"] for q in qs) / total, 3) if total else 0,
+                "min_score": round(scores[0], 3),
+                "max_score": round(scores[-1], 3),
+                "median_score": round(scores[len(scores)//2], 3),
+                "category_distribution": dict(cat_counts),
+                "recent_queries": list(reversed(qs[-20:])),
             }
 
-        total = len(qs)
-        hits = sum(1 for q in qs if q["count"] > 0)
-        avg_score = sum(q["top_score"] for q in qs) / total if total else 0
-        scores = [q["top_score"] for q in qs]
-        scores.sort()
+        # -- Skill search metrics --
+        if not ss:
+            skill_search = {"total_skill_searches": 0, "avg_score": 0, "recent_skill_searches": []}
+        else:
+            stotal = len(ss)
+            skill_search = {
+                "total_skill_searches": stotal,
+                "avg_score": round(sum(s["top_score"] for s in ss) / stotal, 3),
+                "recent_skill_searches": list(reversed(ss[-20:])),
+            }
 
-        # Category distribution
-        cat_counts = defaultdict(int)
-        for q in qs:
-            for c in q["categories"]:
-                cat_counts[c] += 1
+        # -- Skill index metrics --
+        if not sidx:
+            skill_index = {"total_index_ops": 0, "avg_indexed": 0, "avg_skipped": 0}
+        else:
+            skill_index = {
+                "total_index_ops": len(sidx),
+                "avg_indexed": round(sum(s["count"] for s in sidx) / len(sidx), 1),
+                "avg_skipped": round(sum(s["skipped"] for s in sidx) / len(sidx), 1),
+                "avg_duration_sec": round(sum(s["duration_sec"] for s in sidx) / len(sidx), 2),
+                "last_index": sidx[-1],
+            }
 
-        # Recent queries (last 20)
-        recent = qs[-20:]
+        # -- Layer op metrics --
+        layer_op_counts = dict(layer_ops) if layer_ops else {}
+
+        # -- Endpoint request counts --
+        endpoint_requests = dict(epts) if epts else {}
+
+        # -- Error counts --
+        error_counts = dict(errs) if errs else {}
+
+        # -- Request rate (req/min in last 60s) --
+        now = time.time()
+        window_60s = [r for r in recent_reqs if now - r["ts"] < 60]
+        request_rate = len(window_60s)
 
         return {
-            "total_queries": total,
-            "hit_rate": round(hits / total, 3) if total else 0,
-            "hits": hits,
-            "misses": total - hits,
-            "avg_score": round(avg_score, 3),
-            "min_score": round(scores[0], 3),
-            "max_score": round(scores[-1], 3),
-            "median_score": round(scores[len(scores)//2], 3),
-            "category_distribution": dict(cat_counts),
-            "recent_queries": list(reversed(recent)),
-            **remember,
+            "recall": recall,
+            "remember": remember,
+            "skill_search": skill_search,
+            "skill_index": skill_index,
+            "layer_operations": layer_op_counts,
+            "endpoints": endpoint_requests,
+            "errors": error_counts,
+            "request_rate_1m": request_rate,
         }
 
     @classmethod
@@ -119,6 +176,74 @@ class _Handler(BaseHTTPRequestHandler):
             "remember_merged": merged,
             "merge_rate": round(merged / total, 3) if total else 0,
         }
+
+    @classmethod
+    def _ensure_lazy_metrics(cls):
+        """Lazy-init the defaultdict metrics so class-level attr access doesn't break."""
+        if cls._metrics_layer_ops is None:
+            cls._metrics_layer_ops = defaultdict(int)
+        if cls._endpoint_counts is None:
+            cls._endpoint_counts = defaultdict(int)
+        if cls._error_counts is None:
+            cls._error_counts = defaultdict(int)
+
+    @classmethod
+    def _log_skill_search(cls, query: str, count: int, top_score: float):
+        """Track a skills/search query."""
+        cls._ensure_lazy_metrics()
+        with cls._metrics_lock:
+            cls._metrics_skill_searches.append({
+                "ts": time.time(),
+                "query": query[:200],
+                "count": count,
+                "top_score": round(top_score, 3) if top_score else 0,
+            })
+            if len(cls._metrics_skill_searches) > cls._metrics_max_skill:
+                cls._metrics_skill_searches = cls._metrics_skill_searches[-cls._metrics_max_skill:]
+
+    @classmethod
+    def _log_skill_index(cls, count: int, skipped: int, duration_sec: float):
+        """Track a skills/index operation."""
+        cls._ensure_lazy_metrics()
+        with cls._metrics_lock:
+            cls._metrics_skill_indexes.append({
+                "ts": time.time(),
+                "count": count,
+                "skipped": skipped,
+                "duration_sec": round(duration_sec, 2),
+            })
+            if len(cls._metrics_skill_indexes) > 100:
+                cls._metrics_skill_indexes = cls._metrics_skill_indexes[-100:]
+
+    @classmethod
+    def _increment_endpoint(cls, path: str):
+        """Increment per-endpoint request counter."""
+        cls._ensure_lazy_metrics()
+        with cls._metrics_lock:
+            cls._endpoint_counts[path] += 1
+
+    @classmethod
+    def _increment_layer_op(cls, op_type: str):
+        """Increment a layer operation counter (procedures, episodes, reflections, sessions, forget, consolidate)."""
+        cls._ensure_lazy_metrics()
+        with cls._metrics_lock:
+            cls._metrics_layer_ops[op_type] += 1
+
+    @classmethod
+    def _track_error(cls, error_type: str):
+        """Increment an error counter."""
+        cls._ensure_lazy_metrics()
+        with cls._metrics_lock:
+            cls._error_counts[error_type] += 1
+
+    @classmethod
+    def _track_latency(cls, path: str, duration_ms: float):
+        """Track per-request latency for rate calculations."""
+        with cls._metrics_lock:
+            cls._request_times.append({"ts": time.time(), "path": path, "duration_ms": round(duration_ms, 1)})
+            # Keep only last 1000
+            if len(cls._request_times) > 1000:
+                cls._request_times = cls._request_times[-1000:]
 
     def _count_sessions(self) -> int:
         """Count L4 episodic sessions using list_by_category (substring-aware)."""
@@ -153,10 +278,13 @@ class _Handler(BaseHTTPRequestHandler):
             return json.loads(raw)
         except (UnicodeDecodeError, json.JSONDecodeError) as e:
             logger.warning("_read_json: %s on %d-byte body", e, length)
+            self._track_error("json_parse")
             return {}  # graceful fallback — don't crash the server
 
     def do_GET(self):
         path = urlparse(self.path).path
+        _start = time.time()
+        self._increment_endpoint(path)
 
         if path == "/health":
             stats = self.engram.stats()
@@ -202,6 +330,14 @@ class _Handler(BaseHTTPRequestHandler):
                     "merged_total": self.engram._dedup_merged_count,
                 },
                 "uptime_seconds": uptime,
+                "metrics": {
+                    "total_requests": sum(self._endpoint_counts.values()) if self._endpoint_counts else 0,
+                    "endpoints": dict(self._endpoint_counts) if self._endpoint_counts else {},
+                    "errors": dict(self._error_counts) if self._error_counts else {},
+                    "layer_ops": dict(self._metrics_layer_ops) if self._metrics_layer_ops else {},
+                    "skill_searches": len(self._metrics_skill_searches),
+                    "skill_indexes": len(self._metrics_skill_indexes),
+                },
             })
 
         elif path == "/hot-cache":
@@ -228,6 +364,8 @@ class _Handler(BaseHTTPRequestHandler):
                 self.end_headers()
                 self.wfile.write(body)
             else:
+                self._track_error("404_not_found")
+                self._track_error("404_not_found")
                 self._json({"error": "not found"}, status=404)
 
         elif path == "/stats":
@@ -368,6 +506,30 @@ class _Handler(BaseHTTPRequestHandler):
         elif path == "/metrics":
             self._json(self._get_metrics())
 
+        elif path == "/distribution":
+            self._json(self.engram.get_distribution())
+
+        elif path == "/entities":
+            self._json(self.engram.get_entities())
+
+        elif path == "/sessions/timeline":
+            self._json({"days": self.engram.get_session_timeline()})
+
+        elif path.startswith("/related/"):
+            mem_id = path.split("/")[-1]
+            if mem_id:
+                related = self.engram.get_related(mem_id)
+                self._json({"memory_id": mem_id, "related": related, "count": len(related)})
+            else:
+                self._json({"error": "missing memory_id"})
+
+        elif path.startswith("/memory/"):
+            mem_id = path.split("/")[-1]
+            if mem_id:
+                self._json(self.engram.get_memory(mem_id) or {"error": "not_found"})
+            else:
+                self._json({"error": "missing memory_id"})
+
         elif path == "/dashboard" or path == "/":
             body = self.dashboard_html.encode()
             self.send_response(200)
@@ -392,9 +554,14 @@ class _Handler(BaseHTTPRequestHandler):
                 self.wfile.write(body)
             else:
                 self._json({"error": "not found"}, status=404)
+        # Track latency at end of do_GET
+        _elapsed = (time.time() - _start) * 1000
+        self._track_latency(path, _elapsed)
 
     def do_POST(self):
         path = urlparse(self.path).path
+        _start = time.time()
+        self._increment_endpoint(path)
 
         if path == "/remember":
             data = self._read_json()
@@ -448,7 +615,19 @@ class _Handler(BaseHTTPRequestHandler):
         elif path == "/forget":
             data = self._read_json()
             ok = self.engram.forget(data.get("memory_id", ""))
+            self._increment_layer_op("forget")
             self._json({"status": "deleted" if ok else "not_found"})
+
+        elif path.startswith("/memory/"):
+            # GET /memory/<id> — fetch a single memory with full metadata
+            mem_id = path.split("/")[-1]
+            if not mem_id or mem_id.strip() == "":
+                data = self._read_json()
+                mem_id = data.get("memory_id", "")
+            if mem_id:
+                self._json(self.engram.get_memory(mem_id) or {"error": "not_found"})
+            else:
+                self._json({"error": "missing memory_id"})
 
         # ── Skills endpoints (Layer 3: Procedural Memory) ──
 
@@ -469,6 +648,11 @@ class _Handler(BaseHTTPRequestHandler):
                 for item in result.unified
                 if "skill" in (item.get("category", "") or "")
             ]
+            self._log_skill_search(
+                query=data.get("query", ""),
+                count=len(skill_hits),
+                top_score=skill_hits[0]["score"] if skill_hits else 0,
+            )
             self._json({
                 "query": data.get("query", ""),
                 "count": len(skill_hits),
@@ -522,6 +706,8 @@ class _Handler(BaseHTTPRequestHandler):
                                 indexed += 1
                             except Exception:
                                 pass
+            idx_duration = time.time() - _start
+            self._log_skill_index(count=indexed, skipped=skipped_dupes, duration_sec=idx_duration)
             self._json({"status": "indexed", "count": indexed, "skipped_duplicates": skipped_dupes})
 
         elif path == "/skills/list" or path == "/skills/list/":
@@ -575,6 +761,7 @@ class _Handler(BaseHTTPRequestHandler):
                 for item in existing:
                     meta = item.get("metadata", {}) or {}
                     if meta.get("session_id") == session_id:
+                        self._increment_layer_op("sessions_complete")
                         self._json({
                             "status": "already_recorded",
                             "memory_id": item["id"],
@@ -632,6 +819,7 @@ class _Handler(BaseHTTPRequestHandler):
                     "created_at": data.get("created_at", ""),
                 },
             )
+            self._increment_layer_op("procedures_remember")
             self._json({"status": "stored", "memory_id": memory_id, "layer": 3})
 
         elif path == "/procedures/search":
@@ -679,6 +867,7 @@ class _Handler(BaseHTTPRequestHandler):
                     "outcome": data.get("outcome", ""),
                 },
             )
+            self._increment_layer_op("episodes_remember")
             self._json({"status": "stored", "memory_id": memory_id, "layer": 4})
 
         elif path == "/episodes/search":
@@ -746,6 +935,7 @@ class _Handler(BaseHTTPRequestHandler):
                     "timestamp": data.get("timestamp", ""),
                 },
             )
+            self._increment_layer_op("reflect")
             self._json({"status": "stored", "memory_id": memory_id, "layer": 5})
 
         elif path == "/reflections/search":
@@ -791,11 +981,18 @@ class _Handler(BaseHTTPRequestHandler):
             self._json({"status": "logged"})
 
         elif path == "/consolidate":
+            self._increment_layer_op("consolidate")
             result = self.engram.trigger_consolidation()
             self._json(result)
 
         else:
             self._json({"error": "not found"}, status=404)
+        # Track latency at end of do_POST
+        _elapsed = (time.time() - _start) * 1000
+        self._track_latency(path, _elapsed)
+        # Track latency at end of do_POST
+        _elapsed = (time.time() - _start) * 1000
+        self._track_latency(path, _elapsed)
 
 
 class EngramServer:

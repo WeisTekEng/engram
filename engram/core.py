@@ -496,6 +496,12 @@ class Engram:
             return True
         return self._semantic.forget(memory_id)
 
+    def get_memory(self, memory_id: str) -> Optional[dict]:
+        """Fetch a single memory with full metadata by ID."""
+        if memory_id == "hot_cache":
+            return {"content": "\n".join(self._hot_cache[-20:]), "layer": "hot_cache", "category": "hot_cache"}
+        return self._semantic.get_memory(memory_id)
+
     def budget_report(self) -> dict:
         budget = TokenBudget(max_chars=self.budget_max_chars)
         return budget.report()
@@ -531,6 +537,118 @@ class Engram:
                 "decay_days": _DECAY_DAYS,
             },
         }
+
+    def get_distribution(self) -> dict:
+        """Return importance score distribution across all memories."""
+        buckets = {f"{i*10}-{(i+1)*10}%": 0 for i in range(10)}
+        total = 0
+        try:
+            all_data = self._semantic.collection.get(include=["metadatas"])
+            if all_data and all_data["metadatas"]:
+                for m in all_data["metadatas"]:
+                    imp = float((m or {}).get("importance", 0.5))
+                    idx = min(int(imp * 10), 9)
+                    key = f"{idx*10}-{(idx+1)*10}%"
+                    buckets[key] = buckets.get(key, 0) + 1
+                    total += 1
+        except Exception:
+            pass
+        return {"buckets": buckets, "total": total}
+
+    def get_entities(self) -> dict:
+        """Extract entity-relationship data from memory metadata tags and categories."""
+        nodes = {}  # id -> {id, label, type, count}
+        edges = []  # {source, target, weight}
+        category_nodes = {}
+        tag_nodes = {}
+        try:
+            all_data = self._semantic.collection.get(include=["metadatas", "documents"])
+            if all_data and all_data["metadatas"]:
+                for i, meta in enumerate(all_data["metadatas"]):
+                    meta = meta or {}
+                    cat = meta.get("category", "general")
+                    cat_clean = cat.split("_")[-1] if "_" in cat else cat
+                    cat_id = f"cat:{cat_clean}"
+                    if cat_id not in category_nodes:
+                        category_nodes[cat_id] = {"id": cat_id, "label": cat_clean, "type": "category", "count": 0}
+                    category_nodes[cat_id]["count"] += 1
+
+                    # Extract tags from metadata
+                    tags_str = meta.get("tags", "")
+                    if tags_str:
+                        for tag in tags_str.split(","):
+                            tag = tag.strip()
+                            if tag:
+                                tag_id = f"tag:{tag}"
+                                if tag_id not in tag_nodes:
+                                    tag_nodes[tag_id] = {"id": tag_id, "label": tag, "type": "tag", "count": 0}
+                                tag_nodes[tag_id]["count"] += 1
+                                # Edge: tag <-> category
+                                edges.append({"source": tag_id, "target": cat_id, "weight": 1})
+        except Exception:
+            pass
+        # Merge nodes
+        all_nodes = {}
+        for n in {**category_nodes, **tag_nodes}.values():
+            all_nodes[n["id"]] = n
+        # Dedup edges
+        edge_key = {}
+        for e in edges:
+            key = f"{e['source']}||{e['target']}"
+            edge_key[key] = edge_key.get(key, 0) + 1
+        deduped_edges = [{"source": k.split("||")[0], "target": k.split("||")[1], "weight": v} for k, v in edge_key.items()]
+        return {"nodes": list(all_nodes.values()), "edges": deduped_edges}
+
+    def get_related(self, memory_id: str, limit: int = 10) -> list:
+        """Find related memories by using the memory's content as a query."""
+        mem = self.get_memory(memory_id)
+        if not mem or not mem.get("content"):
+            return []
+        result = self.recall(
+            query=mem["content"],
+            limit=limit + 1,  # +1 to account for self-match
+            min_score=0.1,
+        )
+        # Filter out the memory itself
+        related = []
+        for item in result.unified:
+            if item.get("memory_id") != memory_id and item.get("content") != mem.get("content"):
+                related.append(item)
+                if len(related) >= limit:
+                    break
+        return related
+
+    def get_session_timeline(self, limit: int = 50) -> list:
+        """Get session timeline from L4 episodic memories, grouped by date."""
+        items = self._semantic.list_by_category("L4_", limit=200)
+        sessions = {}
+        seen_content = set()
+        for item in items:
+            if item["content"] in seen_content:
+                continue
+            seen_content.add(item["content"])
+            meta = item.get("metadata", {})
+            ts = meta.get("timestamp", "")
+            outcome = meta.get("outcome", "")
+            decisions = meta.get("decisions", "")
+            title = meta.get("title", "")
+            sid = meta.get("session_id", "")
+            date_key = ts[:10] if ts else "unknown"
+
+            if date_key not in sessions:
+                sessions[date_key] = {"date": date_key, "sessions": [], "count": 0}
+            sessions[date_key]["sessions"].append({
+                "title": title or item["content"][:80],
+                "content": item["content"][:300],
+                "outcome": outcome,
+                "decisions": decisions.split(",") if decisions else [],
+                "session_id": sid,
+                "timestamp": ts,
+            })
+            sessions[date_key]["count"] += 1
+
+        sorted_dates = sorted(sessions.keys(), reverse=True)
+        return [sessions[d] for d in sorted_dates[:limit]]
 
     def close(self) -> None:
         """Graceful shutdown: stop consolidation, save L1, release resources."""

@@ -5,18 +5,29 @@ import {
   fetchEpisodes, searchEpisodes,
   fetchReflections, searchReflections,
   fetchMetrics, fetchHotCache,
+  searchMemoriesFull, forgetMemory,
 } from './api';
 import './App.css';
 
-type Tab = 'overview' | 'layer1' | 'layer2' | 'layer3' | 'layer4' | 'layer5' | 'skills' | 'search' | 'how';
+type Tab = 'overview' | 'layer1' | 'layer2' | 'layer3' | 'layer4' | 'layer5' | 'skills' | 'profile' | 'synthesize' | 'metrics' | 'search' | 'graph' | 'trust' | 'timeline' | 'how';
 
 export default function App() {
   const [tab, setTab] = useState<Tab>('overview');
   const [fontScale, setFontScale] = useState(() => localStorage.getItem('hermes-font-size') || 'large');
+  const [selectedMemory, setSelectedMemory] = useState<any>(null);
   
   useEffect(() => {
     document.documentElement.setAttribute('data-font', fontScale);
   }, [fontScale]);
+
+  const handleForget = async (id: string) => {
+    try {
+      await forgetMemory(id);
+      setSelectedMemory(null);
+    } catch (e: any) {
+      console.error('forget failed', e);
+    }
+  };
 
   return (
     <div className="app">
@@ -38,7 +49,13 @@ export default function App() {
           ['layer4', 'L4 Episodic'],
           ['layer5', 'L5 Reflect'],
           ['skills', 'Skills'],
+          ['profile', '👤 Profile'],
+          ['synthesize', '🧠 Synth'],
+          ['metrics', 'Metrics'],
           ['search', '🔍'],
+          ['graph', '🕸️ Graph'],
+          ['trust', '📊 Trust'],
+          ['timeline', '📅 Timeline'],
           ['how', 'How'],
         ] as [Tab, string][]).map(([t, label]) => (
           <button key={t} className={`tab ${tab === t ? 'active' : ''}`} onClick={() => setTab(t)}>
@@ -55,9 +72,23 @@ export default function App() {
         {tab === 'layer4' && <Layer4Panel />}
         {tab === 'layer5' && <Layer5Panel />}
         {tab === 'skills' && <SkillsPanel />}
-        {tab === 'search' && <SearchPanel />}
+        {tab === 'profile' && <ProfilePanel setSelectedMemory={setSelectedMemory} />}
+        {tab === 'synthesize' && <SynthesizePanel />}
+        {tab === 'metrics' && <MetricsPanel />}
+        {tab === 'search' && <SearchPanel setSelectedMemory={setSelectedMemory} />}
+        {tab === 'graph' && <KnowledgeGraphPanel setSelectedMemory={setSelectedMemory} />}
+        {tab === 'trust' && <TrustScoringPanel setSelectedMemory={setSelectedMemory} />}
+        {tab === 'timeline' && <SessionTimelinePanel setSelectedMemory={setSelectedMemory} />}
         {tab === 'how' && <HowPanel />}
       </main>
+
+      {selectedMemory && (
+        <MemoryDetailModal
+          memory={selectedMemory}
+          onClose={() => setSelectedMemory(null)}
+          onForget={handleForget}
+        />
+      )}
     </div>
   );
 }
@@ -83,53 +114,197 @@ function OverviewPanel() {
   if (!health || !stats) return <div className="card loading">Loading...</div>;
 
   const layers = health.layers as Record<string, {name: string; count: number}>;
+  const recall = metrics?.recall || {};
+  const rem = metrics?.remember || {};
+  const skillSearch = metrics?.skill_search || {};
+  const skillIdx = metrics?.skill_index || {};
+  const layerOps = metrics?.layer_operations || {};
+  const dedup = health.dedup || {};
+  const recentQueries = recall.recent_queries || [];
+  const catDist = recall.category_distribution || {};
+  const opEntries = Object.entries(layerOps) as [string, number][];
 
   return (
     <div className="panel">
-      <div className="card">
-        <h2>Overview</h2>
-        <div className="stat"><span>Status</span><span className={health.status === 'ok' ? 'green' : 'orange'}>{health.status}</span></div>
-        <div className="stat"><span>Total Memories</span><span>{health.total_memories}</span></div>
-        <div className="stat"><span>Uptime</span><span>{Math.floor(health.uptime_seconds / 60)}m {health.uptime_seconds % 60}s</span></div>
+      <div className="status-bar">
+        <div className="status-card">
+          <div className="status-label">Status</div>
+          <div className={`status-value ${health.status === 'ok' ? 'green' : 'orange'}`}>{health.status}</div>
+        </div>
+        <div className="status-card">
+          <div className="status-label">Memories</div>
+          <div className="status-value accent">{health.total_memories}</div>
+        </div>
+        <div className="status-card">
+          <div className="status-label">Uptime</div>
+          <div className="status-value accent">{Math.floor(health.uptime_seconds / 60)}m {health.uptime_seconds % 60}s</div>
+        </div>
+        <div className="status-card">
+          <div className="status-label">Requests/min</div>
+          <div className="status-value accent">{metrics?.request_rate_1m ?? 0}</div>
+        </div>
+        <div className="status-card">
+          <div className="status-label">Dedup Merges</div>
+          <div className="status-value accent">{dedup.merged_total ?? 0}</div>
+        </div>
+      </div>
 
-        <h3 style={{ marginTop: 'calc(16px * var(--font-scale))' }}>📚 Layer Distribution</h3>
-        <div className="metrics-grid">
+      <div className="overview-section">
+        <h3>📚 Layer Distribution</h3>
+        <div className="layer-grid">
           {['1','2','3','4','5'].map(l => (
-            <div key={l} className="metric-box">
-              <div className="metric-value">{layers?.[l]?.count ?? 0}</div>
-              <div className="metric-label">L{l}: {layers?.[l]?.name ?? '\u2014'}</div>
+            <div key={l} className="layer-card">
+              <div className="layer-card-value">{layers?.[l]?.count ?? 0}</div>
+              <div className="layer-card-label">L{l}: {layers?.[l]?.name ?? '\u2014'}</div>
             </div>
           ))}
         </div>
+      </div>
 
-        {metrics && (
-          <>
-            <h3 style={{ marginTop: 'calc(16px * var(--font-scale))' }}>📊 Query Metrics</h3>
-            <div className="metrics-grid">
-              <div className="metric-box">
-                <div className="metric-value">{metrics.total_queries}</div>
-                <div className="metric-label">Total Queries</div>
-              </div>
-              <div className="metric-box">
-                <div className={`metric-value ${metrics.hit_rate >= 0.7 ? 'green' : metrics.hit_rate >= 0.4 ? 'orange' : 'red'}`}>{(metrics.hit_rate * 100).toFixed(0)}%</div>
-                <div className="metric-label">Hit Rate</div>
-              </div>
-              <div className="metric-box">
-                <div className="metric-value">{metrics.avg_score.toFixed(3)}</div>
-                <div className="metric-label">Avg Score</div>
-              </div>
-              <div className="metric-box">
-                <div className="metric-value">{metrics.median_score.toFixed(3)}</div>
-                <div className="metric-label">Median Score</div>
-              </div>
+      <div className="overview-grid">
+        <div className="card">
+          <h3>🔍 Recall</h3>
+          <div className="mini-metrics">
+            <div className="mini-box">
+              <div className="mini-value">{recall.total_queries ?? 0}</div>
+              <div className="mini-label">Total</div>
             </div>
-            <div className="metrics-row">
-              <span>Hits: <strong>{metrics.hits ?? 0}</strong></span>
-              <span>Misses: <strong>{metrics.misses ?? 0}</strong></span>
-              <span>Range: <strong>{(metrics.min_score ?? 0).toFixed(3)} – {(metrics.max_score ?? 0).toFixed(3)}</strong></span>
+            <div className="mini-box">
+              <div className={`mini-value ${(recall.hit_rate ?? 0) >= 0.7 ? 'green' : (recall.hit_rate ?? 0) >= 0.4 ? 'orange' : 'red'}`}>{((recall.hit_rate ?? 0) * 100).toFixed(0)}%</div>
+              <div className="mini-label">Hit Rate</div>
             </div>
-          </>
-        )}
+            <div className="mini-box">
+              <div className="mini-value">{recall.hits ?? 0}</div>
+              <div className="mini-label">Hits</div>
+            </div>
+            <div className="mini-box">
+              <div className="mini-value">{recall.misses ?? 0}</div>
+              <div className="mini-label">Misses</div>
+            </div>
+            <div className="mini-box">
+              <div className="mini-value">{(recall.avg_score ?? 0).toFixed(3)}</div>
+              <div className="mini-label">Avg Score</div>
+            </div>
+            <div className="mini-box">
+              <div className="mini-value">{(recall.min_score ?? 0).toFixed(2)}</div>
+              <div className="mini-label">Min</div>
+            </div>
+            <div className="mini-box">
+              <div className="mini-value">{(recall.max_score ?? 0).toFixed(2)}</div>
+              <div className="mini-label">Max</div>
+            </div>
+            <div className="mini-box">
+              <div className="mini-value">{(recall.median_score ?? 0).toFixed(3)}</div>
+              <div className="mini-label">Median</div>
+            </div>
+          </div>
+          {Object.keys(catDist).length > 0 && (
+            <>
+              <h4>Top Categories</h4>
+              <div className="mini-cats">
+                {Object.entries(catDist).sort(([,a]:any,[,b]:any) => b - a).slice(0, 8).map(([cat, count]: [string, any]) => (
+                  <div key={cat} className="mini-cat">
+                    <span className="mini-cat-name">{cat}</span>
+                    <span className="mini-cat-count">{count}</span>
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
+          {recentQueries.length > 0 && (
+            <>
+              <h4>Recent Queries</h4>
+              <div className="mini-log">
+                {recentQueries.slice(0, 8).map((q: any, i: number) => (
+                  <div key={i} className="mini-log-row">
+                    <span className="mini-log-q">{q.query}</span>
+                    <span className="mini-log-meta">{q.count}h {'\u00b7'} {(q.top_score ?? 0).toFixed(2)}</span>
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
+        </div>
+
+        <div className="card">
+          <h3>⚡ Activity</h3>
+          <div className="mini-metrics">
+            <div className="mini-box">
+              <div className="mini-value">{rem.remember_total ?? 0}</div>
+              <div className="mini-label">Memories Stored</div>
+            </div>
+            <div className="mini-box">
+              <div className="mini-value">{rem.remember_merged ?? 0}</div>
+              <div className="mini-label">Merged (dedup)</div>
+            </div>
+            <div className="mini-box">
+              <div className="mini-value">{skillSearch.total_skill_searches ?? 0}</div>
+              <div className="mini-label">Skill Searches</div>
+            </div>
+            <div className="mini-box">
+              <div className="mini-value">{skillIdx.total_index_ops ?? 0}</div>
+              <div className="mini-label">Index Ops</div>
+            </div>
+            <div className="mini-box">
+              <div className="mini-value">{skillIdx.avg_indexed ?? 0}</div>
+              <div className="mini-label">Avg Indexed</div>
+            </div>
+            <div className="mini-box">
+              <div className="mini-value">{skillIdx.avg_duration_sec ?? 0}s</div>
+              <div className="mini-label">Avg Index Dur</div>
+            </div>
+            <div className="mini-box">
+              <div className="mini-value">{health.layers?.['1']?.count ?? 0}</div>
+              <div className="mini-label">Hot Cache</div>
+            </div>
+            <div className="mini-box">
+              <div className="mini-value">{`${stats.semantic_index.embedding_dims}d`}</div>
+              <div className="mini-label">Embed Dims</div>
+            </div>
+          </div>
+
+          {opEntries.length > 0 && (
+            <>
+              <h4>Layer Operations</h4>
+              <div className="mini-cats">
+                {opEntries.slice(0, 8).map(([op, count]) => (
+                  <div key={op} className="mini-cat">
+                    <span className="mini-cat-name">{op}</span>
+                    <span className="mini-cat-count">{count}</span>
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
+
+          {skillSearch.recent_skill_searches?.length > 0 && (
+            <>
+              <h4>Recent Skill Searches</h4>
+              <div className="mini-log">
+                {skillSearch.recent_skill_searches.slice(0, 5).map((q: any, i: number) => (
+                  <div key={i} className="mini-log-row">
+                    <span className="mini-log-q">{q.query}</span>
+                    <span className="mini-log-meta">{q.count}h {'\u00b7'} {(q.top_score ?? 0).toFixed(2)}</span>
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
+
+          {health.metrics?.errors && Object.keys(health.metrics.errors).length > 0 && (
+            <>
+              <h4>⚠️ Errors</h4>
+              <div className="mini-cats">
+                {Object.entries(health.metrics.errors).map(([type, count]: [string, any]) => (
+                  <div key={type} className="mini-cat">
+                    <span className="mini-cat-name">{type}</span>
+                    <span className="mini-cat-count">{count}</span>
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
+        </div>
       </div>
     </div>
   );
@@ -165,7 +340,7 @@ function Layer2Panel() {
         <div className="stat"><span>Total Indexed</span><span>{stats.semantic_index.total_memories}</span></div>
         <div className="stat"><span>Categories</span><span>{stats.semantic_index.categories.join(', ') || 'none'}</span></div>
         <div className="stat"><span>Model</span><span>{stats.semantic_index.embedding_model}</span></div>
-        <div className="stat"><span>Dim/Persist</span><span className="path">{stats.semantic_index.embedding_dims}d · {stats.semantic_index.persist_dir}</span></div>
+        <div className="stat"><span>Dim/Persist</span><span className="path">{stats.semantic_index.embedding_dims}d {'\u00b7'} {stats.semantic_index.persist_dir}</span></div>
       </div>
     </div>
   );
@@ -256,7 +431,7 @@ function Layer4Panel() {
                   <strong>{e.title || `Episode ${i + 1}`}</strong>
                   {e.score && <span className="badge">{e.score.toFixed(2)}</span>}
                 </div>
-                {(e.timestamp || e.outcome) && <div className="layer-item-meta">{e.timestamp}{e.timestamp && e.outcome ? ' · ' : ''}{e.outcome}</div>}
+                {(e.timestamp || e.outcome) && <div className="layer-item-meta">{e.timestamp}{e.timestamp && e.outcome ? ' \u00b7 ' : ''}{e.outcome}</div>}
                 <div className="layer-item-desc">{e.content?.slice(0, 200)}</div>
                 {e.tags && e.tags.length > 0 && <div className="layer-item-tags">{e.tags.split(',').map((t: string) => <span key={t} className="tag">{t.trim()}</span>)}</div>}
               </div>
@@ -305,8 +480,8 @@ function Layer5Panel() {
                   {r.score && <span className="badge">{r.score.toFixed(2)}</span>}
                 </div>
                 <div className="layer-item-desc">{r.content?.slice(0, 200)}</div>
-                {r.insight && <div className="reflection-insight">💡 {r.insight}</div>}
-                {r.action && <div className="reflection-action">→ {r.action}</div>}
+                {r.insight && <div className="reflection-insight">{'\uD83D\uDCA1'} {r.insight}</div>}
+                {r.action && <div className="reflection-action">{'\u2192'} {r.action}</div>}
                 <div className="layer-item-meta">Success: {r.success}</div>
               </div>
             ))}
@@ -364,7 +539,7 @@ function SkillsPanel() {
 
 // ── Search ──
 
-function SearchPanel() {
+function SearchPanel({ setSelectedMemory }: { setSelectedMemory: (m: any) => void }) {
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<any[]>([]);
   const [status, setStatus] = useState('');
@@ -390,7 +565,7 @@ function SearchPanel() {
         </div>
         {status && <p className="muted">{status}</p>}
         {results.map((h, i) => (
-          <div key={i} className="search-hit">
+          <div key={i} className="search-hit" style={{cursor: 'pointer'}} onClick={() => setSelectedMemory(h)}>
             <div className="hit-header">
               <strong>{h.content?.slice(0, 100)}</strong>
               <span className="badge">{h.score?.toFixed(3)}</span>
@@ -398,6 +573,582 @@ function SearchPanel() {
             <span className="hit-category">{h.category}</span>
           </div>
         ))}
+      </div>
+    </div>
+  );
+}
+
+// ── Knowledge Graph Panel ──
+
+function KnowledgeGraphPanel({ setSelectedMemory }: { setSelectedMemory: (m: any) => void }) {
+  const [nodes, setNodes] = useState<any[]>([]);
+  const [edges, setEdges] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    let mounted = true;
+    (async () => {
+      try {
+        const data = await (await fetch('/entities')).json();
+        if (!mounted) return;
+        setNodes(data.nodes || []);
+        setEdges(data.edges || []);
+      } catch (e: any) { if (mounted) setError(e.message); }
+      setLoading(false);
+    })();
+    return () => { mounted = false; };
+  }, []);
+
+  const [positions, setPositions] = useState<Record<string, {x:number,y:number}>>({});
+  const svgW = 700, svgH = 500;
+
+  useEffect(() => {
+    if (!nodes.length) return;
+    const cx = svgW / 2, cy = svgH / 2;
+    const angleStep = (2 * Math.PI) / nodes.length;
+    const radius = Math.min(svgW, svgH) * 0.35;
+    const init: Record<string, {x:number,y:number}> = {};
+    nodes.forEach((n, i) => {
+      const a = angleStep * i - Math.PI / 2;
+      init[n.id || n.name || String(i)] = { x: cx + radius * Math.cos(a), y: cy + radius * Math.sin(a) };
+    });
+    setPositions(init);
+
+    let frame: number;
+    let running = true;
+    const sim = () => {
+      if (!running) return;
+      setPositions(prev => {
+        const next = { ...prev };
+        const keys = Object.keys(next);
+        if (!keys.length) return prev;
+        const centerX = svgW / 2, centerY = svgH / 2;
+        const repulsion = 800;
+        const centerGravity = 0.01;
+        const damping = 0.85;
+        const vel: Record<string, {vx:number,vy:number}> = {};
+        keys.forEach(k => { vel[k] = vel[k] || { vx: 0, vy: 0 }; });
+
+        keys.forEach(i => {
+          const ni = next[i];
+          keys.forEach(j => {
+            if (i === j) return;
+            const nj = next[j];
+            let dx = ni.x - nj.x, dy = ni.y - nj.y;
+            if (Math.abs(dx) < 1) dx = 1;
+            if (Math.abs(dy) < 1) dy = 1;
+            const distSq = dx * dx + dy * dy + 1;
+            const force = repulsion / distSq;
+            vel[i].vx += (dx / Math.sqrt(distSq)) * force;
+            vel[i].vy += (dy / Math.sqrt(distSq)) * force;
+          });
+          vel[i].vx += (centerX - ni.x) * centerGravity;
+          vel[i].vy += (centerY - ni.y) * centerGravity;
+          vel[i].vx *= damping;
+          vel[i].vy *= damping;
+          ni.x += vel[i].vx;
+          ni.y += vel[i].vy;
+          ni.x = Math.max(20, Math.min(svgW - 20, ni.x));
+          ni.y = Math.max(20, Math.min(svgH - 20, ni.y));
+        });
+        return next;
+      });
+      frame = requestAnimationFrame(sim);
+    };
+    frame = requestAnimationFrame(sim);
+    setTimeout(() => { running = false; cancelAnimationFrame(frame); }, 4000);
+    return () => { running = false; cancelAnimationFrame(frame); };
+  }, [nodes]);
+
+  const handleNodeClick = (node: any) => {
+    const tag = node.name || node.id;
+    if (tag) {
+      setSelectedMemory({ content: `Tag: ${tag}`, score: 1, category: 'knowledge_graph', layer: 2, tags: [tag] });
+    }
+  };
+
+  if (loading) return <div className="card loading">Loading graph...</div>;
+  if (error) return <div className="card error">⚠️ {error}</div>;
+
+  const maxCount = Math.max(...nodes.map(n => n.count || 1), 1);
+
+  return (
+    <div className="panel">
+      <div className="card">
+        <h2>🕸️ Knowledge Graph</h2>
+        <p className="muted">Force-directed entity graph</p>
+        <div className="graph-legend">
+          <span><span className="graph-legend-dot" style={{background:'var(--accent)'}} /> category</span>
+          <span><span className="graph-legend-dot" style={{background:'var(--green)'}} /> tag</span>
+        </div>
+        <div className="graph-container">
+          <svg viewBox={`0 0 ${svgW} ${svgH}`} width="100%" height={svgH}>
+            {edges.map((e, i) => {
+              const src = positions[e.source || e.from];
+              const tgt = positions[e.target || e.to];
+              if (!src || !tgt) return null;
+              return <line key={i} x1={src.x} y1={src.y} x2={tgt.x} y2={tgt.y} className="graph-edge" />;
+            })}
+            {nodes.map((n, i) => {
+              const pos = positions[n.id || n.name || String(i)];
+              if (!pos) return null;
+              const r = Math.max(6, 20 * (n.count || 1) / maxCount);
+              const isCategory = n.type === 'category';
+              return (
+                <g key={i} className="graph-node" onClick={() => handleNodeClick(n)} style={{cursor:'pointer'}}>
+                  <circle cx={pos.x} cy={pos.y} r={r} fill={isCategory ? 'var(--accent)' : 'var(--green)'} opacity={0.8} />
+                  <text x={pos.x} y={pos.y + r + 12} textAnchor="middle" className="graph-label" fill="var(--text)">
+                    {n.name || n.id}
+                  </text>
+                </g>
+              );
+            })}
+          </svg>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ── Trust Scoring Panel ──
+
+function TrustScoringPanel({ setSelectedMemory }: { setSelectedMemory: (m: any) => void }) {
+  const [dist, setDist] = useState<Record<string,number>>({});
+  const [total, setTotal] = useState(0);
+  const [memories, setMemories] = useState<any[]>([]);
+  const [filter, setFilter] = useState<'all' | 'low' | 'high'>('all');
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const d = await (await fetch('/distribution')).json();
+        setDist(d.buckets || {});
+        setTotal(d.total || 0);
+      } catch (e) {}
+      try {
+        const data = await (await fetch('/recall', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({query:'', limit:100, min_score:0})})).json();
+        const hits = data.semantic_hits || [];
+        const cache = (data.hot_cache || []).map((c:string) => ({content:c, score:1, layer:1, category:'hot_cache'}));
+        const all = [...hits, ...cache].sort((a:any,b:any) => (b.score||0) - (a.score||0));
+        setMemories(all);
+      } catch (e) {}
+      setLoading(false);
+    })();
+  }, []);
+
+  const avg = memories.length ? memories.reduce((s:number, m:any) => s + (m.score || 0), 0) / memories.length : 0;
+
+  const buckets = Object.entries(dist).sort(([a],[b]) => parseFloat(a) - parseFloat(b));
+  const maxBucket = Math.max(...Object.values(dist), 1);
+  const barW = 500;
+
+  const filtered = memories.filter(m => {
+    const s = m.score || 0;
+    if (filter === 'low') return s < 0.4;
+    if (filter === 'high') return s >= 0.6;
+    return true;
+  });
+
+  if (loading) return <div className="card loading">Loading trust data...</div>;
+
+  return (
+    <div className="panel">
+      <div className="card">
+        <h2>📊 Trust Scoring</h2>
+        <p className="muted">Importance distribution across {total} memories</p>
+        <div className="trust-filters">
+          <button className={filter==='all'?'active':''} onClick={()=>setFilter('all')}>All</button>
+          <button className={filter==='low'?'active':''} onClick={()=>setFilter('low')}>⬇ Low importance</button>
+          <button className={filter==='high'?'active':''} onClick={()=>setFilter('high')}>⬆ High importance</button>
+        </div>
+        <div className="trust-bar-chart">
+          <svg width={barW + 80} height={buckets.length * 28 + 20}>
+            {buckets.map(([bucket, count], i) => {
+              const barH = 20;
+              const y = i * 28 + 10;
+              const w = (count / maxBucket) * barW;
+              return (
+                <g key={bucket}>
+                  <text x={0} y={y + barH - 4} className="trust-bar-label">{bucket}</text>
+                  <rect x={50} y={y} width={Math.max(w, 2)} height={barH} className="trust-bar" rx={3}>
+                    <title>{count} memories</title>
+                  </rect>
+                  <text x={50 + w + 6} y={y + barH - 4} className="trust-bar-label" style={{fontWeight:600}}>{count}</text>
+                </g>
+              );
+            })}
+          </svg>
+        </div>
+        <div className="stat"><span>Average importance</span><span>{(avg * 100).toFixed(1)}%</span></div>
+        <div className="stat"><span>Total shown</span><span>{filtered.length}</span></div>
+        <h3 style={{marginTop:'16px', fontSize:'calc(14px * var(--font-scale))', color:'var(--accent)'}}>Memory Browser</h3>
+        <div className="trust-grid">
+          {filtered.map((m, i) => (
+            <div key={i} className="layer-item" style={{cursor:'pointer'}} onClick={() => setSelectedMemory(m)}>
+              <div className="layer-item-header">
+                <strong>{m.content?.slice(0, 60)}</strong>
+                <span className="badge">{(m.score || 0).toFixed(2)}</span>
+              </div>
+              <div className="layer-item-meta">
+                {m.category}{m.layer ? ` · L${m.layer}` : ''}
+              </div>
+              <div className="layer-item-desc">{m.content?.slice(0, 100)}</div>
+              <div className="progress-bar" style={{marginTop:'6px'}}>
+                <div className="progress-fill" style={{width:`${Math.min((m.score||0)*100, 100)}%`}} />
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ── Session Timeline Panel ──
+
+function SessionTimelinePanel({ setSelectedMemory }: { setSelectedMemory: (m: any) => void }) {
+  const [days, setDays] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const data = await (await fetch('/sessions/timeline')).json();
+        setDays(data.days || []);
+      } catch (e) {}
+      setLoading(false);
+    })();
+  }, []);
+
+  if (loading) return <div className="card loading">Loading timeline...</div>;
+  if (!days.length) return <div className="card"><h2>📅 Session Timeline</h2><p className="muted">No sessions recorded yet.</p></div>;
+
+  return (
+    <div className="panel">
+      <div className="card">
+        <h2>📅 Session Timeline</h2>
+        <p className="muted">Date-grouped session history</p>
+        <div className="timeline-container">
+          {days.map((day: any, di: number) => (
+            <div key={di}>
+              <div className="timeline-date">{day.date}</div>
+              {(day.sessions || day.entries || []).map((entry: any, ei: number) => {
+                const outcome = entry.outcome || entry.result || '';
+                const isSuccess = outcome.toLowerCase().includes('success') || outcome.toLowerCase().includes('complete');
+                const title = entry.title || entry.name || `Session ${ei + 1}`;
+                return (
+                  <div
+                    key={ei}
+                    className="timeline-entry"
+                    onClick={() => setSelectedMemory({
+                      content: entry.content || entry.description || title,
+                      score: entry.score || 0.7,
+                      layer: 4,
+                      category: entry.category || 'episodic',
+                      timestamp: entry.timestamp || day.date,
+                      title: title,
+                    })}
+                    style={{cursor:'pointer'}}
+                  >
+                    <div className="layer-item-header">
+                      <strong>{title}</strong>
+                      <span className={`timeline-outcome ${isSuccess ? 'success' : ''}`}>
+                        {isSuccess ? '✓' : '✗'}
+                      </span>
+                    </div>
+                    {outcome && <div className="timeline-outcome" style={{fontSize:'calc(11px * var(--font-scale))'}}>{outcome}</div>}
+                    <div className="layer-item-desc">{entry.content?.slice(0, 150) || entry.description?.slice(0, 150) || ''}</div>
+                    {entry.decisions && entry.decisions.length > 0 && (
+                      <div className="timeline-decisions">
+                        <span className="muted">Decisions:</span>
+                        <ul>
+                          {entry.decisions.slice(0, 5).map((d: string, i: number) => <li key={i}>{d}</li>)}
+                        </ul>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ── Memory Detail Modal ──
+
+function MemoryDetailModal({ memory, onClose, onForget }: { memory: any; onClose: () => void; onForget: (id: string) => void }) {
+  const [curMemory, setCurMemory] = useState(memory);
+  useEffect(() => { setCurMemory(memory); }, [memory]);
+  const mem = curMemory || memory;
+  if (!mem) return null;
+  const memId = mem.memory_id || mem.id || '—';
+  const truncatedId = memId.length > 16 ? memId.slice(0, 8) + '...' + memId.slice(-4) : memId;
+  const importance = typeof mem.importance === 'number' ? mem.importance : (mem.score && mem.score < 1 ? mem.score : 0.7);
+  const tags = mem.tags ? (typeof mem.tags === 'string' ? mem.tags.split(',').map((t: string) => t.trim()) : mem.tags) : [];
+  const timestamp = mem.timestamp || mem.created_at || null;
+
+  return (
+    <div className="modal-overlay" onClick={onClose}>
+      <div className="modal-card" onClick={e => e.stopPropagation()}>
+        <button className="modal-close" onClick={onClose}>✕</button>
+        <h2 style={{marginBottom:'12px', paddingRight:'30px'}}>Memory Detail</h2>
+
+        <div className="modal-section">
+          <strong>Content</strong>
+          <p style={{color:'var(--text)', lineHeight:1.5, fontSize:'calc(13px * var(--font-scale))', whiteSpace:'pre-wrap'}}>
+            {mem.content || '—'}
+          </p>
+        </div>
+
+        {mem.layer !== undefined && (
+          <div className="modal-section">
+            <strong>Layer</strong>
+            <span>L{mem.layer}</span>
+          </div>
+        )}
+
+        {mem.category && (
+          <div className="modal-section">
+            <strong>Category</strong>
+            <span>{mem.category}</span>
+          </div>
+        )}
+
+        <div className="modal-section">
+          <strong>Importance</strong>
+          <div style={{display:'flex', alignItems:'center', gap:'8px', width:'100%'}}>
+            <div className="progress-bar">
+              <div className="progress-fill" style={{width:`${Math.min(importance * 100, 100)}%`}} />
+            </div>
+            <span style={{color:'var(--text)', fontWeight:600, fontSize:'calc(12px * var(--font-scale))', flexShrink:0}}>
+              {(importance * 100).toFixed(0)}%
+            </span>
+          </div>
+        </div>
+
+        {mem.score !== undefined && (
+          <div className="modal-section">
+            <strong>Score</strong>
+            <span>{mem.score.toFixed(4)}</span>
+          </div>
+        )}
+
+        <div className="modal-section">
+          <strong>Memory ID</strong>
+          <span className="path">{truncatedId}</span>
+        </div>
+
+        {timestamp && (
+          <div className="modal-section">
+            <strong>Timestamp</strong>
+            <span>{new Date(timestamp).toLocaleString()}</span>
+          </div>
+        )}
+
+        {tags.length > 0 && (
+          <div className="modal-section">
+            <strong>Tags</strong>
+            <div className="layer-item-tags">
+              {tags.map((t: string) => <span key={t} className="tag">{t}</span>)}
+            </div>
+          </div>
+        )}
+
+        <RelatedMemoriesSection memoryId={memId} onSelect={(m) => {
+          setCurMemory({ ...m, memory_id: m.memory_id || m.id || m._id });
+        }} />
+
+        <div style={{marginTop:'16px', display:'flex', gap:'8px'}}>
+          <button
+            style={{
+              padding:'calc(8px * var(--font-scale)) calc(16px * var(--font-scale))',
+              background:'#f85149', color:'#fff', border:'none',
+              borderRadius:'calc(4px * var(--font-scale))', cursor:'pointer',
+              fontWeight:600, fontSize:'inherit',
+            }}
+            onClick={() => onForget(memId)}
+          >
+            🗑 Forget
+          </button>
+          <button
+            style={{
+              padding:'calc(8px * var(--font-scale)) calc(16px * var(--font-scale))',
+              background:'var(--surface)', color:'var(--text)', border:'1px solid var(--border)',
+              borderRadius:'calc(4px * var(--font-scale))', cursor:'pointer',
+              fontSize:'inherit',
+            }}
+            onClick={onClose}
+          >
+            Close
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ── Related Memories Section ──
+
+function RelatedMemoriesSection({ memoryId, onSelect }: { memoryId: string; onSelect: (m: any) => void }) {
+  const [related, setRelated] = useState<any[]>([]);
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (!memoryId || memoryId === '—') return;
+    let mounted = true;
+    setLoading(true);
+    (async () => {
+      try {
+        const data = await (await fetch(`/related/${memoryId}`)).json();
+        if (mounted) setRelated((data.related || []).slice(0, 5));
+      } catch (e) {}
+      if (mounted) setLoading(false);
+    })();
+    return () => { mounted = false; };
+  }, [memoryId]);
+
+  if (!related.length) return null;
+
+  return (
+    <div className="related-section">
+      <strong style={{color:'var(--muted)', fontSize:'calc(12px * var(--font-scale))', display:'block', marginBottom:'8px'}}>
+        Related Memories {loading ? '(loading...)' : `(${related.length})`}
+      </strong>
+      {loading ? (
+        <p className="muted">Loading...</p>
+      ) : (
+        <div className="related-grid" style={{display:'flex', flexDirection:'column', gap:'6px'}}>
+          {related.map((r, i) => (
+            <div key={i} className="related-card" onClick={() => onSelect(r)} style={{cursor:'pointer'}}>
+              <div className="layer-item-header">
+                <strong>{r.content?.slice(0, 60)}{r.content?.length > 60 ? '...' : ''}</strong>
+                <span className="badge">{(r.score || 0).toFixed(2)}</span>
+              </div>
+              <div className="layer-item-meta">{r.category || 'general'}</div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── Profile Panel ──
+
+function ProfilePanel({ setSelectedMemory }: { setSelectedMemory: (m: any) => void }) {
+  const [query, setQuery] = useState('user Jeremy profile');
+  const [results, setResults] = useState<any[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [status, setStatus] = useState('');
+
+  const doSearch = async () => {
+    if (!query.trim()) return;
+    setLoading(true);
+    setStatus('Querying Engram...');
+    try {
+      const data = await searchMemoriesFull(query, 20, 0.2);
+      setResults(data);
+      setStatus(`${data.length} results`);
+    } catch (e: any) { setStatus(`Error: ${e.message}`); }
+    setLoading(false);
+  };
+
+  return (
+    <div className="panel">
+      <div className="card">
+        <h2>👤 Profile</h2>
+        <p className="muted">User-related memories from Engram</p>
+        <div className="search-bar">
+          <input value={query} onChange={e => setQuery(e.target.value)} onKeyDown={e => e.key === 'Enter' && doSearch()}
+            placeholder="Search user memories..." />
+          <button onClick={doSearch}>Search</button>
+        </div>
+        <button className="profile-refresh" onClick={doSearch} disabled={loading}>
+          {loading ? 'Searching...' : '🔄 Refresh profile'}
+        </button>
+        {status && <p className="muted" style={{marginTop:'8px'}}>{status}</p>}
+        {results.length > 0 && (
+          <div className="profile-grid">
+            {results.map((r, i) => (
+              <div key={i} className="layer-item" style={{cursor:'pointer'}} onClick={() => setSelectedMemory(r)}>
+                <div className="layer-item-header">
+                  <strong>{r.content?.slice(0, 80)}</strong>
+                  {r.score && <span className="badge">{r.score.toFixed(2)}</span>}
+                </div>
+                <div className="layer-item-meta">
+                  {r.category}{r.layer ? ` · L${r.layer}` : ''}
+                </div>
+                <div className="layer-item-desc">{r.content?.slice(0, 150)}</div>
+              </div>
+            ))}
+          </div>
+        )}
+        {!loading && results.length === 0 && status && <p className="muted" style={{marginTop:'8px'}}>No user-related memories found.</p>}
+      </div>
+    </div>
+  );
+}
+
+// ── Synthesize Panel ──
+
+function SynthesizePanel() {
+  const [query, setQuery] = useState('');
+  const [synthesis, setSynthesis] = useState<any[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [status, setStatus] = useState('');
+
+  const doSynthesize = async () => {
+    if (!query.trim()) return;
+    setLoading(true);
+    setStatus('Running synthesis...');
+    try {
+      const data = await searchMemoriesFull(query, 5, 0.3);
+      setSynthesis(data);
+      setStatus(`Top ${data.length} results`);
+    } catch (e: any) { setStatus(`Error: ${e.message}`); }
+    setLoading(false);
+  };
+
+  return (
+    <div className="panel">
+      <div className="card">
+        <h2>🧠 Synthesize</h2>
+        <p className="muted">Cross-layer memory synthesis</p>
+        <div className="synthesize-panel">
+          <textarea
+            value={query}
+            onChange={e => setQuery(e.target.value)}
+            placeholder="Enter a query to synthesize memories..."
+            rows={4}
+          />
+          <button onClick={doSynthesize} disabled={loading}>
+            {loading ? 'Processing...' : '⚡ Run Synthesis'}
+          </button>
+        </div>
+        {status && <p className="muted">{status}</p>}
+        {synthesis.length > 0 && (
+          <div className="synth-results">
+            <h3 style={{color:'var(--accent)', fontSize:'calc(14px * var(--font-scale))', marginBottom:'8px', marginTop:'12px'}}>
+              Synthesis for: "{query}"
+            </h3>
+            {synthesis.map((r, i) => (
+              <div key={i} className="synth-result">
+                <div className="synth-result-header">
+                  <span className="synth-result-num">#{i + 1}</span>
+                  <span className="badge">{(r.score || 0).toFixed(3)}</span>
+                  {r.layer && <span className="badge" style={{background:'var(--orange)', color:'#000'}}>L{r.layer}</span>}
+                  {r.category && <span className="badge" style={{background:'var(--green)', color:'#000'}}>{r.category}</span>}
+                </div>
+                <div className="synth-result-content">{r.content}</div>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );
@@ -489,7 +1240,7 @@ function HowPanel() {
               <tr><td>Vector DB</td><td>ChromaDB</td><td>Embedded, no server. all-MiniLM-L6-v2, 384-dim</td></tr>
               <tr><td>Server</td><td>Python stdlib</td><td>http.server, zero deps</td></tr>
               <tr><td>Dashboard</td><td>React + Vite + TS</td><td>Mobile-first, font-toggle</td></tr>
-              <tr><td>Persistence</td><td>Filesystem</td><td>ENGRAM_DATA_DIR (F:\hermes\.hermes\engram_data)</td></tr>
+              <tr><td>Persistence</td><td>Filesystem</td><td>ENGRAM_DATA_DIR (F:\\hermes\\.hermes\\engram_data)</td></tr>
             </tbody>
           </table>
         </div>
@@ -503,7 +1254,7 @@ function HowPanel() {
               <tr><td>GET</td><td>/stats</td><td>-</td><td>Full stats + consolidation status</td></tr>
               <tr><td>GET</td><td>/layers</td><td>-</td><td>Layer distribution summary</td></tr>
               <tr><td>GET</td><td>/hot-cache</td><td>1</td><td>Raw L1 items (unfiltered)</td></tr>
-              <tr><td>GET</td><td>/metrics</td><td>-</td><td>Query metrics and hit rates</td></tr>
+              <tr><td>GET</td><td>/metrics</td><td>-</td><td>Expanded metrics — recall, remember, skill_search, skill_index, layer_operations, endpoints, errors, request_rate_1m</td></tr>
               <tr><td>POST</td><td>/remember</td><td>2</td><td>Store memory (auto-dedup)</td></tr>
               <tr><td>POST</td><td>/recall</td><td>1-5</td><td>Unified cross-layer search</td></tr>
               <tr><td>POST</td><td>/consolidate</td><td>-</td><td>Manual consolidation + promotion</td></tr>
@@ -519,6 +1270,128 @@ function HowPanel() {
             </tbody>
           </table>
         </div>
+      </div>
+    </div>
+  );
+}
+
+// ── Metrics ──
+
+function MetricsPanel() {
+  const [metrics, setMetrics] = useState<any>(null);
+  const [error, setError] = useState('');
+
+  const refresh = useCallback(async () => {
+    try {
+      const m = await fetchMetrics();
+      setMetrics(m); setError('');
+    } catch (e: any) { setError(e.message); }
+  }, []);
+
+  useEffect(() => { refresh(); const i = setInterval(refresh, 15000); return () => clearInterval(i); }, [refresh]);
+
+  if (error) return <div className="card error">⚠️ {error}</div>;
+  if (!metrics) return <div className="card loading">Loading...</div>;
+
+  const recall = metrics.recall || {};
+  const rem = metrics.remember || {};
+  const skillSearch = metrics.skill_search || {};
+  const skillIdx = metrics.skill_index || {};
+  const layerOps = metrics.layer_operations || {};
+  const endpoints = metrics.endpoints || {};
+  const errors = metrics.errors || {};
+
+  const endpointEntries = Object.entries(endpoints).sort(([,a]:any,[,b]:any) => b - a);
+  const errorEntries = Object.entries(errors);
+  const layerOpEntries = Object.entries(layerOps);
+
+  return (
+    <div className="panel">
+      <div className="card">
+        <h2>📊 Metrics</h2>
+        <p className="muted">Auto-refresh every 15s</p>
+
+        <div className="metrics-row" style={{marginBottom:'12px'}}>
+          <span>Request rate: <strong>{metrics.request_rate_1m ?? 0}/min</strong></span>
+        </div>
+
+        <h3>🔍 Recall</h3>
+        <div className="metrics-grid">
+          <div className="metric-box"><div className="metric-value">{recall.total_queries ?? 0}</div><div className="metric-label">Total</div></div>
+          <div className="metric-box"><div className="metric-value">{(recall.hit_rate ?? 0) * 100}%</div><div className="metric-label">Hit Rate</div></div>
+          <div className="metric-box"><div className="metric-value">{recall.hits ?? 0}</div><div className="metric-label">Hits</div></div>
+          <div className="metric-box"><div className="metric-value">{recall.misses ?? 0}</div><div className="metric-label">Misses</div></div>
+        </div>
+
+        <h3>💾 Remember</h3>
+        <div className="metrics-grid">
+          <div className="metric-box"><div className="metric-value">{rem.remember_total ?? 0}</div><div className="metric-label">Total</div></div>
+          <div className="metric-box"><div className="metric-value">{rem.remember_merged ?? 0}</div><div className="metric-label">Merged</div></div>
+          <div className="metric-box"><div className="metric-value">{((rem.merge_rate ?? 0) * 100).toFixed(0)}%</div><div className="metric-label">Merge Rate</div></div>
+        </div>
+
+        <h3>🧠 Skill Search</h3>
+        <div className="metrics-grid">
+          <div className="metric-box"><div className="metric-value">{skillSearch.total_skill_searches ?? 0}</div><div className="metric-label">Searches</div></div>
+          <div className="metric-box"><div className="metric-value">{(skillSearch.avg_score ?? 0).toFixed(3)}</div><div className="metric-label">Avg Score</div></div>
+        </div>
+        {skillSearch.recent_skill_searches?.length > 0 && (
+          <div className="recent-list">
+            <div className="muted">Recent searches</div>
+            {skillSearch.recent_skill_searches.slice(0, 10).map((q: any, i: number) => (
+              <div key={i} className="query-item">
+                <span className="query-text">{q.query}</span>
+                <span className="badge">{q.count} hits {'\u00b7'} {(q.top_score ?? 0).toFixed(2)}</span>
+              </div>
+            ))}
+          </div>
+        )}
+
+        <h3>📦 Skill Index</h3>
+        <div className="metrics-grid">
+          <div className="metric-box"><div className="metric-value">{skillIdx.total_index_ops ?? 0}</div><div className="metric-label">Index Ops</div></div>
+          <div className="metric-box"><div className="metric-value">{skillIdx.avg_indexed ?? 0}</div><div className="metric-label">Avg Indexed</div></div>
+          <div className="metric-box"><div className="metric-value">{skillIdx.avg_skipped ?? 0}</div><div className="metric-label">Avg Skipped</div></div>
+          <div className="metric-box"><div className="metric-value">{skillIdx.avg_duration_sec ?? 0}s</div><div className="metric-label">Avg Duration</div></div>
+        </div>
+
+        <h3>⚙️ Layer Operations</h3>
+        <div className="layer-ops-grid">
+          {layerOpEntries.length === 0 ? <span className="muted">None yet</span> :
+            layerOpEntries.map(([op, count]: [string, any]) => (
+              <div key={op} className="op-row">
+                <span>{op}</span>
+                <strong>{count}</strong>
+              </div>
+            ))
+          }
+        </div>
+
+        <h3>🔌 Endpoint Activity</h3>
+        <div className="endpoint-list">
+          {endpointEntries.length === 0 ? <span className="muted">None yet</span> :
+            endpointEntries.map(([path, count]: [string, any]) => (
+              <div key={path} className="op-row">
+                <span className="path">{path}</span>
+                <strong>{count}</strong>
+              </div>
+            ))
+          }
+        </div>
+
+        {errorEntries.length > 0 && (
+          <>
+            <h3>⚠️ Errors</h3>
+            <div className="layer-ops-grid">
+              {errorEntries.map(([type, count]: [string, any]) => (
+                <div key={type} className="op-row error-row">
+                  <span>{type}</span>
+                  <strong>{count}</strong>
+                </div>
+              ))}
+            </div>
+          </>
+        )}
       </div>
     </div>
   );

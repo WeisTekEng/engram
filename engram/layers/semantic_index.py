@@ -201,6 +201,23 @@ class SemanticIndex:
         except Exception:
             return False
 
+    def get_memory(self, memory_id: str) -> Optional[dict]:
+        """Fetch a single memory with full metadata by ID."""
+        try:
+            result = self.collection.get(ids=[memory_id], include=["metadatas", "documents"])
+            if result and result["ids"] and len(result["ids"]) > 0:
+                meta = (result["metadatas"] or [{}])[0] or {}
+                return {
+                    "id": result["ids"][0],
+                    "content": result["documents"][0] if result.get("documents") else "",
+                    "category": meta.get("category", ""),
+                    "importance": meta.get("importance", 0.5),
+                    "metadata": meta,
+                }
+        except Exception:
+            pass
+        return None
+
     def count(self) -> int:
         """Total number of stored memories."""
         return self.collection.count()
