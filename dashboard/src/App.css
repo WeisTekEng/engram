@@ -1407,3 +1407,171 @@ h4 {
 .related-card:hover {
   border-color: var(--accent);
 }
+
+/* ── How Tab ── */
+
+.how-page {
+  max-width: 900px;
+}
+
+.how-flow {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin: calc(16px * var(--font-scale)) 0;
+  gap: 0;
+}
+
+.flow-step {
+  display: flex;
+  align-items: flex-start;
+  gap: calc(10px * var(--font-scale));
+  width: 100%;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: calc(6px * var(--font-scale));
+  padding: calc(12px * var(--font-scale));
+}
+
+.flow-num {
+  width: calc(28px * var(--font-scale));
+  height: calc(28px * var(--font-scale));
+  background: var(--accent);
+  color: var(--bg);
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.flow-body {
+  flex: 1;
+}
+
+.flow-body strong {
+  display: block;
+  margin-bottom: calc(4px * var(--font-scale));
+  color: var(--text);
+}
+
+.flow-body p {
+  color: var(--muted);
+  font-size: calc(12px * var(--font-scale));
+  line-height: 1.5;
+}
+
+.flow-arrow {
+  color: var(--accent);
+  font-size: calc(20px * var(--font-scale));
+  padding: calc(4px * var(--font-scale)) 0;
+  line-height: 1;
+}
+
+.how-section {
+  margin: calc(12px * var(--font-scale)) 0;
+}
+
+.how-section > p {
+  color: var(--muted);
+  font-size: calc(12px * var(--font-scale));
+  margin-bottom: calc(10px * var(--font-scale));
+  line-height: 1.5;
+}
+
+.how-steps {
+  display: flex;
+  flex-direction: column;
+  gap: calc(8px * var(--font-scale));
+}
+
+.how-step {
+  display: flex;
+  align-items: flex-start;
+  gap: calc(8px * var(--font-scale));
+  padding: calc(8px * var(--font-scale));
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: calc(4px * var(--font-scale));
+  font-size: calc(12px * var(--font-scale));
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+.how-step span {
+  width: calc(22px * var(--font-scale));
+  height: calc(22px * var(--font-scale));
+  background: var(--accent);
+  color: var(--bg);
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 700;
+  flex-shrink: 0;
+  font-size: calc(11px * var(--font-scale));
+}
+
+.how-step strong {
+  color: var(--text);
+}
+
+.how-step code {
+  background: var(--surface);
+  padding: calc(1px * var(--font-scale)) calc(4px * var(--font-scale));
+  border-radius: calc(2px * var(--font-scale));
+  font-size: calc(11px * var(--font-scale));
+  color: var(--accent);
+}
+
+/* How table */
+.how-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: calc(11px * var(--font-scale));
+  margin: calc(8px * var(--font-scale)) 0;
+}
+
+.how-table th {
+  background: var(--bg);
+  color: var(--muted);
+  font-weight: 600;
+  text-align: left;
+  padding: calc(8px * var(--font-scale));
+  border-bottom: 2px solid var(--border);
+}
+
+.how-table td {
+  padding: calc(6px * var(--font-scale)) calc(8px * var(--font-scale));
+  border-bottom: 1px solid var(--border);
+  color: var(--text);
+  vertical-align: top;
+}
+
+.how-table tr:hover td {
+  background: var(--bg);
+}
+
+.how-table code {
+  background: var(--surface);
+  padding: calc(1px * var(--font-scale)) calc(4px * var(--font-scale));
+  border-radius: calc(2px * var(--font-scale));
+  font-size: calc(10px * var(--font-scale));
+  color: var(--accent);
+}
+
+/* Code block */
+.code-block {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: calc(4px * var(--font-scale));
+  padding: calc(10px * var(--font-scale));
+  font-family: monospace;
+  font-size: calc(11px * var(--font-scale));
+  color: var(--accent);
+  overflow-x: auto;
+  white-space: pre;
+  margin: calc(10px * var(--font-scale)) 0;
+  line-height: 1.6;
+}

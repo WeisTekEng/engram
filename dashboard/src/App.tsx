@@ -1161,7 +1161,7 @@ function HowPanel() {
     <div className="panel">
       <div className="card how-page">
         <h2>🧠 How Engram Works</h2>
-        <p className="muted">A self-contained 5-layer memory system with NO external cron jobs. Everything runs inside the Engram process.</p>
+        <p className="muted">A 5-layer memory system for Hermes Agent — serving as the sole source of truth for skills and memories. Runs as a Docker container with MCP server and Hermes memory provider plugin.</p>
 
         <div className="how-flow">
           <div className="flow-step">
@@ -1171,102 +1171,168 @@ function HowPanel() {
               <p>In-memory, persisted to disk. Auto-populated from every write and every recall top hit. Last 30 items kept, last 15 returned. Survives restarts via JSON dump/load.</p>
             </div>
           </div>
-          <div className="flow-arrow">↓</div>
+          <div className="flow-arrow">{'\u2193'}</div>
           <div className="flow-step">
             <div className="flow-num">2</div>
             <div className="flow-body">
               <strong>Layer 2: Semantic Index</strong>
-              <p>ChromaDB (all-MiniLM-L6-v2, 384-dim). All new memories land here. <strong>Dedup-on-write:</strong> content with score ≥ 0.85 merges instead of duplicating (returns existing ID, boosts importance).</p>
+              <p>ChromaDB (all-MiniLM-L6-v2, 384-dim). All new memories land here. <strong>Dedup-on-write:</strong> content with score &ge; 0.85 merges instead of duplicating (returns existing ID, boosts importance). <strong>Junk detection:</strong> bare headers, test debris, keymash strings, loading-bar artifacts all rejected before ChromaDB.</p>
             </div>
           </div>
-          <div className="flow-arrow">↓</div>
+          <div className="flow-arrow">{'\u2193'}</div>
           <div className="flow-step">
             <div className="flow-num">3</div>
             <div className="flow-body">
               <strong>Layer 3: Procedural</strong>
-              <p><em>Auto-promoted from L2:</em> memories recalled ≥ 2 times with importance ≥ 0.40 become workflows/procedures.</p>
+              <p><em>Auto-promoted from L2:</em> memories recalled &ge; 2 times with importance &ge; 0.40 become workflows/procedures. Category prefix convention: <code>skill</code> &rarr; <code>procedural_skill</code>.</p>
             </div>
           </div>
-          <div className="flow-arrow">↓</div>
+          <div className="flow-arrow">{'\u2193'}</div>
           <div className="flow-step">
             <div className="flow-num">4</div>
             <div className="flow-body">
               <strong>Layer 4: Episodic</strong>
-              <p><em>Auto-promoted from L3:</em> memories recalled ≥ 4 times with importance ≥ 0.55 become session patterns.</p>
+              <p><em>Auto-promoted from L3:</em> memories recalled &ge; 4 times with importance &ge; 0.55 become session patterns with timestamps, tags, and outcomes.</p>
             </div>
           </div>
-          <div className="flow-arrow">↓</div>
+          <div className="flow-arrow">{'\u2193'}</div>
           <div className="flow-step">
             <div className="flow-num">5</div>
             <div className="flow-body">
               <strong>Layer 5: Reflective</strong>
-              <p><em>Auto-promoted from L4:</em> memories recalled ≥ 8 times with importance ≥ 0.70 become hardened insights.</p>
+              <p><em>Auto-promoted from L4:</em> memories recalled &ge; 8 times with importance &ge; 0.70 become hardened insights with topics, actions, and success scores.</p>
             </div>
           </div>
         </div>
 
-        <h3>⚙️ Automation Pipeline (no cron)</h3>
+        <h3>{'\u2699\uFE0F'} Automation Pipeline (no cron)</h3>
         <div className="how-section">
           <div className="how-steps">
             <div className="how-step"><span>1</span> <strong>Dedup-on-write:</strong> Every store checks semantic similarity at 0.85. Duplicate merges importance, returns existing ID. Skills index also uses SHA256 content-hash dedup within a batch. No duplicate cruft.</div>
-            <div className="how-step"><span>2</span> <strong>Auto-consolidation:</strong> Daemon thread every 30 min. Decays memories older than 30 days. Purges entries below 0.05 importance. Zero cron dependency.</div>
-            <div className="how-step"><span>3</span> <strong>Layer promotion:</strong> Frequently-recalled L2 memories auto-graduate: L2→L3 (2 recalls + 0.40 imp), L3→L4 (4 + 0.55), L4→L5 (8 + 0.70). Access counts incremented on every recall.</div>
-            <div className="how-step"><span>4</span> <strong>L1 persistence:</strong> Hot cache auto-saved to l1_hot_cache.json on graceful shutdown, reloaded on restart. Self-pruning keeps last 30 items.</div>
-            <div className="how-step"><span>5</span> <strong>Unified recall:</strong> One POST /recall searches all 5 layers simultaneously. Ranked by combined_score = semantic × 0.6 + importance × 0.4.</div>
+            <div className="how-step"><span>2</span> <strong>Junk detection:</strong> Inline <code>_is_junk()</code> rule rejects bare markdown headers, test debris, keymash strings, and loading-bar artifacts. Auto-cleanup runs every 3 hours during consolidation.</div>
+            <div className="how-step"><span>3</span> <strong>Auto-consolidation:</strong> Daemon thread every 30 min. Decays memories older than 30 days. Purges entries below 0.05 importance. Zero cron dependency.</div>
+            <div className="how-step"><span>4</span> <strong>Layer promotion:</strong> Frequently-recalled L2 memories auto-graduate: L2&rarr;L3 (2 recalls + 0.40 imp), L3&rarr;L4 (4 + 0.55), L4&rarr;L5 (8 + 0.70). Access counts incremented on every recall.</div>
+            <div className="how-step"><span>5</span> <strong>L1 persistence:</strong> Hot cache auto-saved to <code>l1_hot_cache.json</code> on graceful shutdown, reloaded on restart. Self-pruning keeps last 30 items.</div>
+            <div className="how-step"><span>6</span> <strong>Unified recall:</strong> One POST /recall searches all 5 layers simultaneously. Ranked by <code>combined_score = semantic &times; 0.6 + importance &times; 0.4</code>.</div>
           </div>
         </div>
 
-        <h3>🔄 How Hermes Uses Engram</h3>
+        <h3>{'\U0001F504'} How Hermes Uses Engram</h3>
         <div className="how-section">
           <div className="how-steps">
-            <div className="how-step"><span>A</span> <strong>Every turn, first:</strong> Query POST /skills/search for skills (score &gt; 0.4) and POST /recall for memories (min 0.3). Engram is the primary source of truth.</div>
-            <div className="how-step"><span>B</span> <strong>Fallback only:</strong> If Engram is unreachable, fall back to traditional skill list and SQLite memory tool. Engram-first, Hermes-memory-second.</div>
-            <div className="how-step"><span>C</span> <strong>Store everything:</strong> Every new fact → both Engram POST /remember (full detail) and Hermes memory tool (compact). Dual-write prevents data loss.</div>
-            <div className="how-step"><span>D</span> <strong>Session complete:</strong> At end of session, call POST /sessions/complete → auto-stored as L4 episodic memory. Builds timeline.</div>
-            <div className="how-step"><span>E</span> <strong>Bootstrap on restart:</strong> bootstrap_environment.py pre-loads 10 critical facts. Safe for re-runs via auto-dedup.</div>
+            <div className="how-step"><span>A</span> <strong>Memory Provider Plugin:</strong> Engram provides a Hermes plugin at <code>$HERMES_HOME/plugins/engram/</code> that auto-prefetches context every turn. The plugin calls <code>POST /recall</code> and <code>POST /remember</code> via stdlib <code>urllib</code> &mdash; no external HTTP library needed.</div>
+            <div className="how-step"><span>B</span> <strong>Every turn, first:</strong> Query <code>POST /skills/search</code> for skills (score &gt; 0.4) and <code>POST /recall</code> for memories (min 0.3). Engram is the primary source of truth. The system prompt block you see above is injected automatically.</div>
+            <div className="how-step"><span>C</span> <strong>Fallback only:</strong> If Engram is unreachable, fall back to traditional skill list and SQLite memory tool. Engram-first, Hermes-memory-second.</div>
+            <div className="how-step"><span>D</span> <strong>Store everything:</strong> Every new fact &rarr; both Engram <code>POST /remember</code> (full detail) and Hermes memory tool (compact). Dual-write prevents data loss.</div>
+            <div className="how-step"><span>E</span> <strong>Session complete:</strong> At end of session, call <code>POST /sessions/complete</code> &rarr; auto-stored as L4 episodic memory. Builds timeline.</div>
+            <div className="how-step"><span>F</span> <strong>MCP tools:</strong> Hermes profiles can connect to Engram's MCP server for direct tool access &mdash; 8 tools including recall, remember, skill search, and health check.</div>
           </div>
         </div>
 
-        <h3>📊 Metrics</h3>
+        <h3>{'\U0001F4E6'} Deployment: Docker (recommended)</h3>
         <div className="how-section">
-          <p>Every recall query auto-logs to the metrics system on the Overview tab: hit rate, avg score, median, range, categories, and a recent query log.</p>
+          <p>Engram runs as a Docker container built through GitLab CI and pushed to GHCR:</p>
+          <div className="how-steps">
+            <div className="how-step"><span>1</span> <strong>3-stage Dockerfile:</strong> <code>python-builder</code> (Python deps: chromadb, sentence-transformers, mcp), <code>dashboard-builder</code> (npm deps, builds React SPA), <code>runtime</code> (only built artifacts, ~250MB final)</div>
+            <div className="how-step"><span>2</span> <strong>Persistent volume:</strong> <code>engram_data:/data/engram</code> Docker volume stores ChromaDB data. Survives container rebuilds and updates.</div>
+            <div className="how-step"><span>3</span> <strong>Ports:</strong> <code>0.0.0.0:8092</code> (REST API, dashboard SPA) and <code>0.0.0.0:8100</code> (MCP server). Both bound to 0.0.0.0 so memory provider plugin can reach via <code>127.0.0.1</code>.</div>
+            <div className="how-step"><span>4</span> <strong>Container name:</strong> <code>engram</code>, restart policy <code>unless-stopped</code>. Entrypoint: <code>python -m engram.server_daemon</code> (not <code>server.py</code> which lacks <code>__main__</code>).</div>
+            <div className="how-step"><span>5</span> <strong>Deploy script:</strong> <code>~/.hermes/scripts/engram_deploy.sh</code> polls GitLab every 3 minutes via Hermes cron. Detects new commits, pulls from GHCR, stops old container, starts new one. Preserves volume data.</div>
+          </div>
+          <pre className="code-block">{'docker run -d --name engram \\\n  --restart unless-stopped \\\n  -p 0.0.0.0:8092:8092 -p 0.0.0.0:8100:8100 \\\n  -v engram_data:/data/engram \\\n  ghcr.io/weistekeng/engram:latest'}</pre>
         </div>
 
-        <h3>💾 Storage</h3>
+        <h3>{'\U0001F916'} MCP Server (port 8100)</h3>
+        <div className="how-section">
+          <p>Engram runs a built-in MCP server that exposes 8 tools to any Hermes profile:</p>
+          <table className="how-table">
+            <thead><tr><th>MCP Tool</th><th>Engram Endpoint</th><th>Description</th></tr></thead>
+            <tbody>
+              <tr><td><code>mcp_engram_health</code></td><td><code>GET /health</code></td><td>Health check + per-layer counts</td></tr>
+              <tr><td><code>mcp_engram_recall</code></td><td><code>POST /recall</code></td><td>Cross-layer memory recall</td></tr>
+              <tr><td><code>mcp_engram_remember</code></td><td><code>POST /remember</code></td><td>Store memory with auto-dedup</td></tr>
+              <tr><td><code>mcp_engram_search_skills</code></td><td><code>POST /skills/search</code></td><td>Semantic skill discovery</td></tr>
+              <tr><td><code>mcp_engram_index_skills</code></td><td><code>POST /skills/index</code></td><td>Re-index all skills</td></tr>
+              <tr><td><code>mcp_engram_store_procedure</code></td><td><code>POST /procedures/remember</code></td><td>Store L3 procedure</td></tr>
+              <tr><td><code>mcp_engram_store_episode</code></td><td><code>POST /episodes/remember</code></td><td>Store L4 episode</td></tr>
+              <tr><td><code>mcp_engram_reflect</code></td><td><code>POST /reflect</code></td><td>Store L5 reflection</td></tr>
+            </tbody>
+          </table>
+          <p>Configure in <code>config.yaml</code>:</p>
+          <pre className="code-block">{'mcp_servers:\n  engram:\n    url: "http://127.0.0.1:8100/mcp"\n    timeout: 30\n    connect_timeout: 10'}</pre>
+        </div>
+
+        <h3>{'\U0001F4E1'} Memory Provider Plugin</h3>
+        <div className="how-section">
+          <p>Engram ships a Hermes memory provider plugin at <code>$HERMES_HOME/plugins/engram/</code>. Configured as <code>memory.provider: engram</code>:</p>
+          <div className="how-steps">
+            <div className="how-step"><span>{'\U0001F512'}</span> <strong>Auto-prefetch:</strong> Every Hermes turn starts by calling <code>POST /recall</code> on <code>127.0.0.1:8092</code>. Results appear as the system prompt memory block at the top of each message.</div>
+            <div className="how-step"><span>{'\U0001F4DD'}</span> <strong>Write mirror:</strong> When Hermes writes to its own memory tool, the plugin mirrors to <code>POST /remember</code> on Engram. Dual-write guarantees no data loss.</div>
+            <div className="how-step"><span>{'\U0001F4CA'}</span> <strong>Session sync:</strong> On session end, <code>POST /sessions/complete</code> feeds a summary into L4 episodic memory automatically.</div>
+            <div className="how-step"><span>{'\u2699\uFE0F'}</span> <strong>Health check:</strong> Plugin polls <code>GET /health</code> to verify Engram is reachable before every operation.</div>
+          </div>
+        </div>
+
+        <h3>{'\U0001F4CA'} Metrics</h3>
+        <div className="how-section">
+          <p>Every recall query auto-logs to the metrics system on the Overview tab: hit rate, avg score, median, range, categories, recent query log. Metrics also track remember counts, skill search/ index operations, layer operations, and endpoint activity.</p>
+        </div>
+
+        <h3>{'\U0001F4BE'} Storage</h3>
         <div className="how-section">
           <table className="how-table">
             <thead><tr><th>Component</th><th>Tech</th><th>Details</th></tr></thead>
             <tbody>
               <tr><td>Vector DB</td><td>ChromaDB</td><td>Embedded, no server. all-MiniLM-L6-v2, 384-dim</td></tr>
-              <tr><td>Server</td><td>Python stdlib</td><td>http.server, zero deps</td></tr>
-              <tr><td>Dashboard</td><td>React + Vite + TS</td><td>Mobile-first, font-toggle</td></tr>
-              <tr><td>Persistence</td><td>Filesystem</td><td>ENGRAM_DATA_DIR (F:\\hermes\\.hermes\\engram_data)</td></tr>
+              <tr><td>Server</td><td>Python stdlib + Uvicorn</td><td>http.server for REST, Uvicorn (MCP)</td></tr>
+              <tr><td>Dashboard</td><td>React + Vite + TS</td><td>Mobile-first, font-toggle, 15 tabs</td></tr>
+              <tr><td>Persistence (Docker)</td><td>Docker Volume</td><td><code>engram_data:/data/engram</code> — survives container rebuilds</td></tr>
             </tbody>
           </table>
         </div>
 
-        <h3>🔌 API</h3>
+        <h3>{'\U0001F310'} CI/CD Pipeline</h3>
+        <div className="how-section">
+          <div className="how-steps">
+            <div className="how-step"><span>1</span> Push to <code>main</code> triggers GitLab CI (<code>.gitlab-ci.yml</code>): Build &rarr; Push to GHCR &rarr; Manual version tag</div>
+            <div className="how-step"><span>2</span> Build uses Docker-in-Docker with host socket (no port conflicts). Multi-stage: Python deps + React SPA build</div>
+            <div className="how-step"><span>3</span> Deploy cron polls every 3 minutes, detects new commits, pulls new image, swaps container with zero ChromaDB data loss</div>
+          </div>
+        </div>
+
+        <h3>{'\U0001F50C'} API Reference</h3>
         <div className="how-section">
           <table className="how-table">
             <thead><tr><th>Method</th><th>Path</th><th>Layer</th><th>Description</th></tr></thead>
             <tbody>
-              <tr><td>GET</td><td>/health</td><td>-</td><td>Alive check + per-layer counts</td></tr>
-              <tr><td>GET</td><td>/stats</td><td>-</td><td>Full stats + consolidation status</td></tr>
-              <tr><td>GET</td><td>/layers</td><td>-</td><td>Layer distribution summary</td></tr>
-              <tr><td>GET</td><td>/hot-cache</td><td>1</td><td>Raw L1 items (unfiltered)</td></tr>
-              <tr><td>GET</td><td>/metrics</td><td>-</td><td>Expanded metrics — recall, remember, skill_search, skill_index, layer_operations, endpoints, errors, request_rate_1m</td></tr>
-              <tr><td>POST</td><td>/remember</td><td>2</td><td>Store memory (auto-dedup)</td></tr>
-              <tr><td>POST</td><td>/recall</td><td>1-5</td><td>Unified cross-layer search</td></tr>
-              <tr><td>POST</td><td>/consolidate</td><td>-</td><td>Manual consolidation + promotion</td></tr>
+              <tr><td>GET</td><td>/health</td><td>-</td><td>Alive check + per-layer counts, dedup/junk stats, uptime</td></tr>
+              <tr><td>GET</td><td>/stats</td><td>-</td><td>Full memory stats (count, categories, embedding model, dimensions)</td></tr>
+              <tr><td>GET</td><td>/metrics</td><td>-</td><td>Expanded metrics — recall, remember, skill search/index, layer ops, endpoints, errors, request_rate_1m</td></tr>
+              <tr><td>GET</td><td>/layers</td><td>-</td><td>All available layers with counts</td></tr>
+              <tr><td>GET</td><td>/distribution</td><td>-</td><td>Category distribution across all layers</td></tr>
+              <tr><td>GET</td><td>/entities</td><td>-</td><td>Named entities extracted from memories</td></tr>
+              <tr><td>GET</td><td>/sessions/timeline</td><td>4</td><td>Session timeline by day</td></tr>
+              <tr><td>GET</td><td>{'/related/{id}'}</td><td>2</td><td>Semantically related memories to a given ID</td></tr>
+              <tr><td>GET</td><td>{'/memory/{id}'}</td><td>2</td><td>Fetch single memory with full metadata</td></tr>
+              <tr><td>GET</td><td>/export</td><td>-</td><td>Export all memories as JSON (backup/round-trip)</td></tr>
+              <tr><td>GET</td><td>/dashboard</td><td>-</td><td>React SPA with 15 tabs</td></tr>
+              <tr><td>POST</td><td>/remember</td><td>2</td><td>Store memory (auto-dedup + junk detection)</td></tr>
+              <tr><td>POST</td><td>/recall</td><td>1-5</td><td>Unified cross-layer semantic search</td></tr>
               <tr><td>POST</td><td>/forget</td><td>2</td><td>Delete memory by ID</td></tr>
-              <tr><td>POST</td><td>/sessions/complete</td><td>4</td><td>Hermes session auto-feed</td></tr>
-              <tr><td>POST</td><td>/skills/index</td><td>2</td><td>Index SKILL.md files (SHA256 dedup)</td></tr>
+              <tr><td>POST</td><td>/consolidate</td><td>-</td><td>Manual consolidation + promotion + junk cleanup</td></tr>
+              <tr><td>POST</td><td>/sessions/complete</td><td>4</td><td>Hermes session auto-feed (idempotent via session_id)</td></tr>
+              <tr><td>POST</td><td>/skills/index</td><td>2</td><td>Index SKILL.md files (SHA256 content-hash dedup)</td></tr>
               <tr><td>POST</td><td>/skills/search</td><td>2</td><td>Semantic skill search</td></tr>
               <tr><td>POST</td><td>/skills/list</td><td>2</td><td>List all indexed skills</td></tr>
-              <tr><td>POST</td><td>/procedures/*</td><td>3</td><td>Store/search/list procedures</td></tr>
-              <tr><td>POST</td><td>/episodes/*</td><td>4</td><td>Store/search/list episodes</td></tr>
+              <tr><td>POST</td><td>/procedures/remember</td><td>3</td><td>Store a procedure</td></tr>
+              <tr><td>POST</td><td>/procedures/search</td><td>3</td><td>Search procedures</td></tr>
+              <tr><td>POST</td><td>/procedures/list</td><td>3</td><td>List all procedures</td></tr>
+              <tr><td>POST</td><td>/episodes/remember</td><td>4</td><td>Store an episode with tags, outcome</td></tr>
+              <tr><td>POST</td><td>/episodes/search</td><td>4</td><td>Search episodes</td></tr>
+              <tr><td>POST</td><td>/episodes/list</td><td>4</td><td>List all episodes with metadata</td></tr>
               <tr><td>POST</td><td>/reflect</td><td>5</td><td>Store a reflection</td></tr>
-              <tr><td>POST</td><td>/reflections/*</td><td>5</td><td>Search/list reflections</td></tr>
+              <tr><td>POST</td><td>/reflections/search</td><td>5</td><td>Search reflections</td></tr>
+              <tr><td>POST</td><td>/reflections/list</td><td>5</td><td>List all reflections</td></tr>
             </tbody>
           </table>
         </div>

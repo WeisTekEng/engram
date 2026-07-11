@@ -2,20 +2,20 @@
 # Builds Docker image, pushes to GHCR, then triggers deploy on the host.
 #
 # Required CI Variables:
-#   GHCR_TOKEN        — GitHub Container Registry PAT (base64-encoded)
+#   GHCR_TOKEN        — GitHub Container Registry PAT (raw token, NOT base64)
 #   GHCR_USERNAME     — GitHub username (default: WeisTekEng)
 #
 # The deploy script on the Windows host (NSSM cron) pulls the new image
 # and restarts the container automatically via engram_deploy.sh.
+#
+# Uses the existing gitlab-dind service on the shared network.
+# No separate dind service needed — avoids port conflicts.
 
 image: docker:27-cli
 
-services:
-  - name: docker:27-dind
-    command: ["--tls=false"]
-
 variables:
-  DOCKER_HOST: tcp://docker:2375
+  # Connect to the existing gitlab-dind container (always running)
+  DOCKER_HOST: tcp://gitlab-dind:2375
   DOCKER_TLS_CERTDIR: ""
   IMAGE_NAME: ghcr.io/weistekeng/engram
   IMAGE_TAG: latest
@@ -27,24 +27,21 @@ stages:
   - tag
 
 before_script:
-  - echo "${GHCR_TOKEN}" | base64 -d | docker login ghcr.io -u ${GHCR_USERNAME:-WeisTekEng} --password-stdin
+  # GHCR_TOKEN is a raw PAT in CI variables — NOT base64-encoded
+  - echo "${GHCR_TOKEN}" | docker login ghcr.io -u ${GHCR_USERNAME:-WeisTekEng} --password-stdin
 
 build:
   stage: build
   script:
     - docker build -t ${IMAGE_NAME}:${CACHE_TAG} .
     - docker tag ${IMAGE_NAME}:${CACHE_TAG} ${IMAGE_NAME}:${IMAGE_TAG}
-  artifacts:
-    paths:
-      - Dockerfile
-      - engram/
-    expire_in: 1h
+  only:
+    - master
 
 push:
   stage: push
   needs: [build]
   script:
-    # Push with both tags
     - docker push ${IMAGE_NAME}:${CACHE_TAG}
     - docker push ${IMAGE_NAME}:${IMAGE_TAG}
   only:
@@ -54,9 +51,8 @@ tag-version:
   stage: tag
   needs: [push]
   script:
-    # Also tag with the short SHA for rollback capability
     - docker tag ${IMAGE_NAME}:${CACHE_TAG} ${IMAGE_NAME}:${CI_COMMIT_SHORT_SHA}
     - docker push ${IMAGE_NAME}:${CI_COMMIT_SHORT_SHA}
   only:
     - master
-  when: manual  # optional — only tag versions on demand
+  when: manual
