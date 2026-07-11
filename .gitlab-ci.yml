@@ -1,0 +1,62 @@
+# ── Engram CI/CD Pipeline ──────────────────────────────────────────────
+# Builds Docker image, pushes to GHCR, then triggers deploy on the host.
+#
+# Required CI Variables:
+#   GHCR_TOKEN        — GitHub Container Registry PAT (base64-encoded)
+#   GHCR_USERNAME     — GitHub username (default: WeisTekEng)
+#
+# The deploy script on the Windows host (NSSM cron) pulls the new image
+# and restarts the container automatically via engram_deploy.sh.
+
+image: docker:27-cli
+
+services:
+  - name: docker:27-dind
+    command: ["--tls=false"]
+
+variables:
+  DOCKER_HOST: tcp://docker:2375
+  DOCKER_TLS_CERTDIR: ""
+  IMAGE_NAME: ghcr.io/weistekeng/engram
+  IMAGE_TAG: latest
+  CACHE_TAG: ci-${CI_COMMIT_SHORT_SHA}
+
+stages:
+  - build
+  - push
+  - tag
+
+before_script:
+  - echo "${GHCR_TOKEN}" | base64 -d | docker login ghcr.io -u ${GHCR_USERNAME:-WeisTekEng} --password-stdin
+
+build:
+  stage: build
+  script:
+    - docker build -t ${IMAGE_NAME}:${CACHE_TAG} .
+    - docker tag ${IMAGE_NAME}:${CACHE_TAG} ${IMAGE_NAME}:${IMAGE_TAG}
+  artifacts:
+    paths:
+      - Dockerfile
+      - engram/
+    expire_in: 1h
+
+push:
+  stage: push
+  needs: [build]
+  script:
+    # Push with both tags
+    - docker push ${IMAGE_NAME}:${CACHE_TAG}
+    - docker push ${IMAGE_NAME}:${IMAGE_TAG}
+  only:
+    - master
+
+tag-version:
+  stage: tag
+  needs: [push]
+  script:
+    # Also tag with the short SHA for rollback capability
+    - docker tag ${IMAGE_NAME}:${CACHE_TAG} ${IMAGE_NAME}:${CI_COMMIT_SHORT_SHA}
+    - docker push ${IMAGE_NAME}:${CI_COMMIT_SHORT_SHA}
+  only:
+    - master
+  when: manual  # optional — only tag versions on demand
