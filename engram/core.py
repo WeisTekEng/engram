@@ -153,6 +153,7 @@ class Engram:
 
         # Dedup tracking
         self._dedup_merged_count: int = 0
+        self._junk_purged_count: int = 0
 
     # ── L1 Persistence ─────────────────────────────────────────────
 
@@ -180,6 +181,37 @@ class Engram:
                         self._hot_cache = data[-_HOT_CACHE_MAX:]
         except Exception:
             self._hot_cache = []
+
+    # ── Junk Detection ─────────────────────────────────────────────
+
+    @staticmethod
+    def _is_junk_content(content: str) -> bool:
+        """Check if content is likely junk (auto-generated artifacts, test debris, etc.)."""
+        if not content or not content.strip():
+            return True
+        c = content.strip()
+        cl = c.lower()
+
+        # Bare markdown headers (skill index artifacts)
+        if cl.startswith("# ") and len(c) < 50 and "\n" not in c:
+            return True
+
+        # Pure junk strings
+        junk_words = {"test", "dummy", "garbage", "aaaa", "aaa"}
+        if cl in junk_words:
+            return True
+        if len(c) < 15 and cl.startswith("test"):
+            return True
+        if len(c) > 2 and all(ch.upper() == "A" or ch in " \n\r\t" for ch in c):
+            return True
+
+        # Terminal loading bar artifacts
+        if "loading weights" in cl and "100%" in cl:
+            return True
+        if cl.startswith("batches") and "|" in c and "%" in c:
+            return True
+
+        return False
 
     # ── Dedup-on-Write ─────────────────────────────────────────────
 
@@ -231,7 +263,17 @@ class Engram:
           - memory_id: str
           - merged: bool — True if merged into existing, False if new
           - new_importance: float — resulting importance after merge (if merged)
+          - rejected: bool — True if content was detected as junk and NOT stored
         """
+        # Reject junk at write time
+        if self._is_junk_content(content):
+            return {
+                "memory_id": "",
+                "merged": False,
+                "rejected": True,
+                "reason": "junk_detected",
+            }
+
         self._push_hot(content)
 
         dup = self._find_duplicate(content)
@@ -437,10 +479,21 @@ class Engram:
         now = datetime.now()
         decayed = 0
         purged = 0
+        junk_purged = 0
 
         for i, mem_id in enumerate(all_data["ids"]):
             meta = (all_data["metadatas"] or [{}])[i] or {}
             doc = (all_data["documents"] or [""])[i] or ""
+
+            # Junk detection: purge obviously bad content regardless of age/importance
+            if self._is_junk_content(doc):
+                try:
+                    self._semantic.collection.delete(ids=[mem_id])
+                    junk_purged += 1
+                    self._junk_purged_count += 1
+                    continue
+                except Exception:
+                    pass
 
             # Parse created_at
             created_str = meta.get("created_at", "")
@@ -487,7 +540,7 @@ class Engram:
             "before": before,
             "after": after,
             "purged": before - after,
-            "note": "decay + prune run",
+            "note": "decay + prune + junk cleanup run",
         }
 
     def forget(self, memory_id: str) -> bool:

@@ -329,6 +329,9 @@ class _Handler(BaseHTTPRequestHandler):
                 "dedup": {
                     "merged_total": self.engram._dedup_merged_count,
                 },
+                "junk_cleanup": {
+                    "total_purged": self.engram._junk_purged_count,
+                },
                 "uptime_seconds": uptime,
                 "metrics": {
                     "total_requests": sum(self._endpoint_counts.values()) if self._endpoint_counts else 0,
@@ -572,6 +575,9 @@ class _Handler(BaseHTTPRequestHandler):
                 importance=data.get("importance", 0.5),
                 metadata=data.get("metadata"),
             )
+            if info.get("rejected"):
+                self._json({"status": "rejected", "reason": info.get("reason", "junk_detected")})
+                return
             # Track merge behavior for /metrics
             self._log_remember(merged=info["merged"])
             resp = {"memory_id": info["memory_id"], "merged": info["merged"]}
