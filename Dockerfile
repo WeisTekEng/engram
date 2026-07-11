@@ -22,7 +22,8 @@ RUN pip install --no-cache-dir --upgrade pip && \
     pip install --no-cache-dir \
         chromadb>=0.4.0 \
         sentence-transformers>=2.2.0 \
-        numpy>=1.24.0
+        numpy>=1.24.0 \
+        "mcp>=1.0.0"
 
 # ── Runtime image ──────────────────────────────────────────────────────
 
@@ -46,4 +47,4 @@ EXPOSE 8092 8100
 HEALTHCHECK --interval=30s --timeout=10s --start-period=15s --retries=3 \
     CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8092/health').read()" || exit 1
 
-ENTRYPOINT ["python", "-m", "engram.server", "--port", "8092", "--host", "0.0.0.0"]
+ENTRYPOINT ["python", "-m", "engram.server_daemon"]
