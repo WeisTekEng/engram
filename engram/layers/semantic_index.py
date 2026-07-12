@@ -155,10 +155,10 @@ class SemanticIndex:
         # Generate query embedding
         query_embedding = self.embedding_model.embed_single(query)
 
-        # Build filter (exact match only — ChromaDB where doesn't support prefix)
+        # Build filter (contains match — supports prefix/profiles across layers)
         where_filter = None
         if category_filter:
-            where_filter = {"category": category_filter}
+            where_filter = {"category": {"$contains": category_filter}}
 
         # Query ChromaDB
         results = self.collection.query(

@@ -308,6 +308,7 @@ class Engram:
         layers: Optional[List[int]] = None,
         limit: int = 10,
         min_score: float = 0.3,
+        category_filter: Optional[str] = None,
     ) -> RecallResult:
         """Retrieve memories across all requested layers with unified ranking.
 
@@ -315,6 +316,11 @@ class Engram:
         merged into a single ranked list in ``unified``.  The per-layer
         buckets (hot_cache, semantic_hits, etc.) are still populated for
         backwards compat.
+
+        Args:
+            category_filter: If provided, only return memories whose category
+                exactly matches this string. Used for per-profile isolation
+                (e.g. "profile_vulcan").
         """
         if layers is None:
             layers = [1, 2, 3, 4, 5]
@@ -342,7 +348,7 @@ class Engram:
         if any(l in layers for l in (2, 3, 4, 5)):
             # Get a generous pool to cover all layers
             pool_limit = max(limit * 3, 30)
-            all_hits = self._semantic.recall(query, limit=pool_limit, min_score=min_score)
+            all_hits = self._semantic.recall(query, limit=pool_limit, min_score=min_score, category_filter=category_filter)
 
             for hit in all_hits:
                 cat = hit.memory.category

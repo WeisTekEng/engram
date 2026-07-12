@@ -36,7 +36,7 @@ build:
     - docker build -t ${IMAGE_NAME}:${CACHE_TAG} .
     - docker tag ${IMAGE_NAME}:${CACHE_TAG} ${IMAGE_NAME}:${IMAGE_TAG}
   only:
-    - master
+    - main
 
 push:
   stage: push
@@ -45,7 +45,7 @@ push:
     - docker push ${IMAGE_NAME}:${CACHE_TAG}
     - docker push ${IMAGE_NAME}:${IMAGE_TAG}
   only:
-    - master
+    - main
 
 tag-version:
   stage: tag
@@ -54,5 +54,5 @@ tag-version:
     - docker tag ${IMAGE_NAME}:${CACHE_TAG} ${IMAGE_NAME}:${CI_COMMIT_SHORT_SHA}
     - docker push ${IMAGE_NAME}:${CI_COMMIT_SHORT_SHA}
   only:
-    - master
+    - main
   when: manual

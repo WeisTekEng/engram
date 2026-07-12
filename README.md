@@ -78,7 +78,7 @@ All endpoints at `http://<host>:8092/`. JSON request/response.
 
 | Method | Path | Description |
 |--------|------|-------------|
-| GET | `/dashboard` or `/` | Vanilla JS SPA with 6 tabs: Overview, L1, L2, L3-5, Search, How |
+| GET | `/dashboard` or `/` | React SPA with 15 tabs: Overview, L1-L5, Skills, Profile, Synth, Metrics, Search, Knowledge Graph, Trust Scoring, Timeline, How |
 
 ## Key Features
 
@@ -104,57 +104,108 @@ Consolidation prepends layer prefixes to categories:
 
 ## Running
 
-### Local (Python)
+### Docker (recommended)
 
 ```bash
-cd engram_memory
-pip install -e .
-python -m engram.server --port 8092
-```
-
-### Docker
-
-```bash
-# Build
+# Build with Node + Python stages
 docker build -t engram:latest .
 
 # Run with persistent volume
 docker run -d --name engram \
   --restart unless-stopped \
-  -p 8092:8092 -p 8100:8100 \
+  -p 0.0.0.0:8092:8092 -p 0.0.0.0:8100:8100 \
   -v engram_data:/data/engram \
   engram:latest
+
+# Or pull from GHCR
+docker pull ghcr.io/weistekeng/engram:latest
+docker tag ghcr.io/weistekeng/engram:latest engram:latest
+# Then run as above
 ```
+
+The Dockerfile uses **3-stage build**:
+1. `python-builder` — installs Python deps (chromadb, sentence-transformers, mcp)
+2. `dashboard-builder` — installs npm deps and builds React SPA (15 tabs)
+3. `runtime` — copies only built artifacts (~250MB final image)
 
 ### CI/CD (GitLab → GHCR → Deploy)
 
-Push to `main` triggers GitLab CI:
-1. Builds Docker image
-2. Pushes to `ghcr.io/weistekeng/engram:latest`
-3. Deploy script on host pulls and restarts the container
+Push to `main` triggers GitLab CI (`.gitlab-ci.yml`):
+1. **Build** — multi-stage Docker build with Python + Node
+2. **Push** — tags and pushes to `ghcr.io/weistekeng/engram:latest`
+3. **Tag** (manual) — version tag for release tracking
 
-See `.gitlab-ci.yml` and `engram_deploy.sh` for details.
+Auto-deploy via cron (`engram_deploy.sh`):
+- Polls GitLab every 3 minutes
+- Detects new commits → pulls from GHCR → stops old container → starts new one
+- Preserves ChromaDB data via `engram_data` Docker volume
+
+### Local Development (legacy, no Docker)
+
+```bash
+cd engram_memory
+export ENGRAM_DATA_DIR="F:/hermes/.hermes/engram_data"
+export ENGRAM_HOST="0.0.0.0"
+python -m engram.server_daemon
+```
+
+> **Note**: The server must use `server_daemon.py` (not `server.py`) — the latter has no `__main__` block. On Windows, `os.path.expanduser("~")` resolves to `C:\WINDOWS\system32\config\systemprofile`, so always set `ENGRAM_DATA_DIR` explicitly.
 
 ### Environment Variables
 
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `ENGRAM_DATA_DIR` | `~/.hermes/engram_data/` | ChromaDB persistence path |
-| `ENGRAM_HOST` | `127.0.0.1` | Bind address |
-| `ENGRAM_SKILLS_DIR` | `.hermes/skills/` | Skills directory for indexing |
+| Variable | Default (Docker) | Default (Local) | Description |
+|----------|-----------------|-----------------|-------------|
+| `ENGRAM_DATA_DIR` | `/data/engram` | `~/.hermes/engram_data/` | ChromaDB persistence path |
+| `ENGRAM_HOST` | `0.0.0.0` | `127.0.0.1` | Bind address |
+| `ENGRAM_SKILLS_DIR` | — | `.hermes/skills/` | Skills directory for indexing |
+
+## MCP Server
+
+Engram includes a built-in MCP server at `:8100/mcp` that auto-starts with the daemon. It exposes 8 tools:
+
+| MCP Tool | Engram Endpoint | Description |
+|----------|----------------|-------------|
+| `mcp_engram_search_skills` | `POST /skills/search` | Semantic skill discovery |
+| `mcp_engram_recall` | `POST /recall` | Cross-layer memory recall |
+| `mcp_engram_remember` | `POST /remember` | Store memory with auto-dedup |
+| `mcp_engram_store_procedure` | `POST /procedures/remember` | Store L3 procedure |
+| `mcp_engram_store_episode` | `POST /episodes/remember` | Store L4 episode |
+| `mcp_engram_index_skills` | `POST /skills/index` | Re-index all skills |
+| `mcp_engram_reflect` | `POST /reflect` | Store L5 reflection |
+| `mcp_engram_health` | `GET /health` | Health check |
+
+Configure in any Hermes profile's `config.yaml`:
+```yaml
+mcp_servers:
+  engram:
+    url: "http://127.0.0.1:8100/mcp"
+    timeout: 30
+    connect_timeout: 10
+```
+
+## Hermes Memory Provider Plugin
+
+Engram provides a Hermes memory provider plugin at `plugins/hermes-memory-provider/`. Install:
+
+```bash
+cp -r plugins/hermes-memory-provider $HERMES_HOME/plugins/engram
+hermes config set memory.provider engram
+```
+
+Features: auto-prefetch, turn sync (L4 episodic), memory write mirror, session-end summarization, 4 agent tools.
 
 ## Tech Stack
 
-- **Python 3.11+** — stdlib `http.server` (zero external server deps for core)
+- **Python 3.11+** — stdlib `http.server` + Uvicorn (MCP server)
 - **ChromaDB** — embedded vector DB (all-MiniLM-L6-v2, 384-dim)
-- **Vanilla JS** — dashboard SPA (no framework overhead)
+- **React + Vite + TypeScript** — dashboard SPA (15 tabs)
 - **Sentence Transformers** — embedding generation
-- **Docker** — containerized deployment via GitLab CI → GHCR
-- **NSSM** — Windows service wrapper (legacy, being replaced by Docker)
+- **Docker** — 3-stage build (Python + Node), containerized deployment via GitLab CI → GHCR
+- **MCP (Model Context Protocol)** — native Hermes tool integration on port 8100
 
 ## Status
 
-🟢 Active — all 5 layers live with auto-promotion, junk detection, Docker CI/CD pipeline. Dashboard at `/dashboard` with 6 tabs.
+🟢 Active — all 5 layers live with auto-promotion, junk detection, Docker CI/CD pipeline. Dashboard at `/dashboard` with 15 tabs (React SPA). MCP server on port 8100. Memory provider plugin available.
 
 ## License
 

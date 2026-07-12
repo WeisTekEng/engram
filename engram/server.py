@@ -542,7 +542,9 @@ class _Handler(BaseHTTPRequestHandler):
             self.wfile.write(body)
 
         else:
-            # Try serving from dashboard dist (favicon, icons, etc.)
+            # SPA catch-all: serve the React dashboard for any non-API path.
+            # First try static files (favicon, icons, etc. in dist root),
+            # then serve index.html for client-side routing.
             import os as _os_static
             dist_dir = _os_static.path.join(_os_static.path.dirname(__file__), '..', 'dashboard', 'dist')
             asset_path = _os_static.path.join(dist_dir, path.lstrip('/'))
@@ -552,6 +554,14 @@ class _Handler(BaseHTTPRequestHandler):
                 ct = 'image/svg+xml' if asset_path.endswith('.svg') else 'application/octet-stream'
                 self.send_response(200)
                 self.send_header("Content-Type", ct)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            elif self.dashboard_html:
+                # Serve SPA HTML for any client-side route
+                body = self.dashboard_html.encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
@@ -595,6 +605,7 @@ class _Handler(BaseHTTPRequestHandler):
                 layers=data.get("layers"),
                 limit=data.get("limit", 10),
                 min_score=data.get("min_score", 0.3),
+                category_filter=data.get("category_filter"),
             )
             # Auto-log metrics from unified results
             unified = result.unified

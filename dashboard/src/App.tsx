@@ -1217,7 +1217,7 @@ function HowPanel() {
           </div>
         </div>
 
-        <h3>{'\U0001F504'} How Hermes Uses Engram</h3>
+        <h3>{'🔄'} How Hermes Uses Engram</h3>
         <div className="how-section">
           <div className="how-steps">
             <div className="how-step"><span>A</span> <strong>Memory Provider Plugin:</strong> Engram provides a Hermes plugin at <code>$HERMES_HOME/plugins/engram/</code> that auto-prefetches context every turn. The plugin calls <code>POST /recall</code> and <code>POST /remember</code> via stdlib <code>urllib</code> &mdash; no external HTTP library needed.</div>
@@ -1229,7 +1229,7 @@ function HowPanel() {
           </div>
         </div>
 
-        <h3>{'\U0001F4E6'} Deployment: Docker (recommended)</h3>
+        <h3>{'📦'} Deployment: Docker (recommended)</h3>
         <div className="how-section">
           <p>Engram runs as a Docker container built through GitLab CI and pushed to GHCR:</p>
           <div className="how-steps">
@@ -1242,7 +1242,7 @@ function HowPanel() {
           <pre className="code-block">{'docker run -d --name engram \\\n  --restart unless-stopped \\\n  -p 0.0.0.0:8092:8092 -p 0.0.0.0:8100:8100 \\\n  -v engram_data:/data/engram \\\n  ghcr.io/weistekeng/engram:latest'}</pre>
         </div>
 
-        <h3>{'\U0001F916'} MCP Server (port 8100)</h3>
+        <h3>{'🤖'} MCP Server (port 8100)</h3>
         <div className="how-section">
           <p>Engram runs a built-in MCP server that exposes 8 tools to any Hermes profile:</p>
           <table className="how-table">
@@ -1262,23 +1262,23 @@ function HowPanel() {
           <pre className="code-block">{'mcp_servers:\n  engram:\n    url: "http://127.0.0.1:8100/mcp"\n    timeout: 30\n    connect_timeout: 10'}</pre>
         </div>
 
-        <h3>{'\U0001F4E1'} Memory Provider Plugin</h3>
+        <h3>{'📡'} Memory Provider Plugin</h3>
         <div className="how-section">
           <p>Engram ships a Hermes memory provider plugin at <code>$HERMES_HOME/plugins/engram/</code>. Configured as <code>memory.provider: engram</code>:</p>
           <div className="how-steps">
-            <div className="how-step"><span>{'\U0001F512'}</span> <strong>Auto-prefetch:</strong> Every Hermes turn starts by calling <code>POST /recall</code> on <code>127.0.0.1:8092</code>. Results appear as the system prompt memory block at the top of each message.</div>
-            <div className="how-step"><span>{'\U0001F4DD'}</span> <strong>Write mirror:</strong> When Hermes writes to its own memory tool, the plugin mirrors to <code>POST /remember</code> on Engram. Dual-write guarantees no data loss.</div>
-            <div className="how-step"><span>{'\U0001F4CA'}</span> <strong>Session sync:</strong> On session end, <code>POST /sessions/complete</code> feeds a summary into L4 episodic memory automatically.</div>
+            <div className="how-step"><span>{'🔑'}</span> <strong>Auto-prefetch:</strong> Every Hermes turn starts by calling <code>POST /recall</code> on <code>127.0.0.1:8092</code>. Results appear as the system prompt memory block at the top of each message.</div>
+            <div className="how-step"><span>{'📝'}</span> <strong>Write mirror:</strong> When Hermes writes to its own memory tool, the plugin mirrors to <code>POST /remember</code> on Engram. Dual-write guarantees no data loss.</div>
+            <div className="how-step"><span>{'📊'}</span> <strong>Session sync:</strong> On session end, <code>POST /sessions/complete</code> feeds a summary into L4 episodic memory automatically.</div>
             <div className="how-step"><span>{'\u2699\uFE0F'}</span> <strong>Health check:</strong> Plugin polls <code>GET /health</code> to verify Engram is reachable before every operation.</div>
           </div>
         </div>
 
-        <h3>{'\U0001F4CA'} Metrics</h3>
+        <h3>{'📊'} Metrics</h3>
         <div className="how-section">
           <p>Every recall query auto-logs to the metrics system on the Overview tab: hit rate, avg score, median, range, categories, recent query log. Metrics also track remember counts, skill search/ index operations, layer operations, and endpoint activity.</p>
         </div>
 
-        <h3>{'\U0001F4BE'} Storage</h3>
+        <h3>{'💾'} Storage</h3>
         <div className="how-section">
           <table className="how-table">
             <thead><tr><th>Component</th><th>Tech</th><th>Details</th></tr></thead>
@@ -1291,7 +1291,7 @@ function HowPanel() {
           </table>
         </div>
 
-        <h3>{'\U0001F310'} CI/CD Pipeline</h3>
+        <h3>{'🌐'} CI/CD Pipeline</h3>
         <div className="how-section">
           <div className="how-steps">
             <div className="how-step"><span>1</span> Push to <code>main</code> triggers GitLab CI (<code>.gitlab-ci.yml</code>): Build &rarr; Push to GHCR &rarr; Manual version tag</div>
@@ -1300,7 +1300,7 @@ function HowPanel() {
           </div>
         </div>
 
-        <h3>{'\U0001F50C'} API Reference</h3>
+        <h3>{'🔌'} API Reference</h3>
         <div className="how-section">
           <table className="how-table">
             <thead><tr><th>Method</th><th>Path</th><th>Layer</th><th>Description</th></tr></thead>
