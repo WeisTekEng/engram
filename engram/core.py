@@ -658,6 +658,85 @@ class Engram:
         deduped_edges = [{"source": k.split("||")[0], "target": k.split("||")[1], "weight": v} for k, v in edge_key.items()]
         return {"nodes": list(all_nodes.values()), "edges": deduped_edges}
 
+    def get_profiles(self) -> list:
+        """List unique profile names found in memory categories.
+
+        Scans metadata for 'profile' field or category prefixes matching profile_<name>.
+        Returns sorted list of {name, memory_count} dicts.
+        """
+        profiles: dict[str, int] = {}
+        try:
+            all_data = self._semantic.collection.get(include=["metadatas"])
+            if all_data and all_data["metadatas"]:
+                for meta in all_data["metadatas"]:
+                    meta = meta or {}
+                    # Check explicit 'profile' metadata field
+                    p = meta.get("profile", "")
+                    if p and p not in ("", "hermes"):
+                        profiles[p] = profiles.get(p, 0) + 1
+                    # Also check category for profile_ prefix
+                    cat = meta.get("category", "")
+                    if cat.startswith("profile_"):
+                        pname = cat.split("profile_", 1)[1].split("/")[0]
+                        if pname:
+                            profiles[pname] = profiles.get(pname, 0) + 1
+        except Exception:
+            pass
+        result = [{"name": k, "memory_count": v} for k, v in profiles.items()]
+        result.sort(key=lambda x: -x["memory_count"])
+        return result
+
+    def get_entities(self, category_filter: Optional[str] = None) -> dict:
+        """Extract entity-relationship data from memory metadata tags and categories.
+
+        Args:
+            category_filter: Optional category prefix to filter memories by (e.g. "profile_vulcan").
+        """
+        nodes = {}  # id -> {id, label, type, count}
+        edges = []  # {source, target, weight}
+        category_nodes = {}
+        tag_nodes = {}
+        try:
+            all_data = self._semantic.collection.get(include=["metadatas", "documents"])
+            if all_data and all_data["metadatas"]:
+                for i, meta in enumerate(all_data["metadatas"]):
+                    meta = meta or {}
+                    cat = meta.get("category", "general")
+                    # Apply category filter if set
+                    if category_filter and not cat.startswith(category_filter):
+                        continue
+                    cat_clean = cat.split("_")[-1] if "_" in cat else cat
+                    cat_id = f"cat:{cat_clean}"
+                    if cat_id not in category_nodes:
+                        category_nodes[cat_id] = {"id": cat_id, "label": cat_clean, "type": "category", "count": 0}
+                    category_nodes[cat_id]["count"] += 1
+
+                    # Extract tags from metadata
+                    tags_str = meta.get("tags", "")
+                    if tags_str:
+                        for tag in tags_str.split(","):
+                            tag = tag.strip()
+                            if tag:
+                                tag_id = f"tag:{tag}"
+                                if tag_id not in tag_nodes:
+                                    tag_nodes[tag_id] = {"id": tag_id, "label": tag, "type": "tag", "count": 0}
+                                tag_nodes[tag_id]["count"] += 1
+                                # Edge: tag <-> category
+                                edges.append({"source": tag_id, "target": cat_id, "weight": 1})
+        except Exception:
+            pass
+        # Merge nodes
+        all_nodes = {}
+        for n in {**category_nodes, **tag_nodes}.values():
+            all_nodes[n["id"]] = n
+        # Dedup edges
+        edge_key = {}
+        for e in edges:
+            key = f"{e['source']}||{e['target']}"
+            edge_key[key] = edge_key.get(key, 0) + 1
+        deduped_edges = [{"source": k.split("||")[0], "target": k.split("||")[1], "weight": v} for k, v in edge_key.items()]
+        return {"nodes": list(all_nodes.values()), "edges": deduped_edges}
+
     def get_related(self, memory_id: str, limit: int = 10) -> list:
         """Find related memories by using the memory's content as a query."""
         mem = self.get_memory(memory_id)
@@ -678,7 +757,6 @@ class Engram:
         return related
 
     def get_session_timeline(self, limit: int = 50) -> list:
-        """Get session timeline from L4 episodic memories, grouped by date."""
         items = self._semantic.list_by_category("L4_", limit=200)
         sessions = {}
         seen_content = set()

@@ -76,12 +76,31 @@ export async function searchSkills(query: string): Promise<Skill[]> {
   return data.skills || [];
 }
 
+// ── Profile ──
+
+export interface ProfileInfo {
+  name: string;
+  memory_count: number;
+}
+
+export async function fetchProfiles(): Promise<ProfileInfo[]> {
+  const res = await fetch(`${BASE}/profiles`);
+  const data = await res.json();
+  return data.profiles || [];
+}
+
+export function profileCategory(name: string): string {
+  return `profile_${name}`;
+}
+
 // ── Search ──
 
-export async function searchMemories(query: string): Promise<RecallResult> {
+export async function searchMemories(query: string, profile?: string): Promise<RecallResult> {
+  const body: any = { query, limit: 20, min_score: 0.2 };
+  if (profile) body.category_filter = profileCategory(profile);
   const res = await fetch(`${BASE}/recall`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ query, limit: 20, min_score: 0.2 }),
+    body: JSON.stringify(body),
   });
   return res.json();
 }
@@ -212,10 +231,12 @@ export async function forgetMemory(id: string): Promise<{ status: string }> {
   return res.json();
 }
 
-export async function searchMemoriesFull(query: string, limit: number = 20, min_score: number = 0.2): Promise<any[]> {
+export async function searchMemoriesFull(query: string, limit: number = 20, min_score: number = 0.2, profile?: string): Promise<any[]> {
+  const body: any = { query, limit, min_score };
+  if (profile) body.category_filter = profileCategory(profile);
   const res = await fetch(`${BASE}/recall`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ query, limit, min_score }),
+    body: JSON.stringify(body),
   });
   const data = await res.json();
   const unified: any[] = [...(data.hot_cache || []).map((c: string) => ({ content: c, score: 1.0, layer: 1, category: 'hot_cache' }))];
@@ -232,8 +253,10 @@ export async function fetchDistribution(): Promise<{buckets: Record<string,numbe
   return res.json();
 }
 
-export async function fetchEntities(): Promise<{nodes:any[]; edges:any[]}> {
-  const res = await fetch(`${BASE}/entities`);
+export async function fetchEntities(profile?: string): Promise<{nodes:any[]; edges:any[]}> {
+  let url = `${BASE}/entities`;
+  if (profile) url += `?category_filter=${encodeURIComponent(profileCategory(profile))}`;
+  const res = await fetch(url);
   return res.json();
 }
 

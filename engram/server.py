@@ -513,7 +513,13 @@ class _Handler(BaseHTTPRequestHandler):
             self._json(self.engram.get_distribution())
 
         elif path == "/entities":
-            self._json(self.engram.get_entities())
+            from urllib.parse import parse_qs
+            qs = parse_qs(urlparse(self.path).query)
+            cat_filter = qs.get("category_filter", [None])[0]
+            self._json(self.engram.get_entities(category_filter=cat_filter))
+
+        elif path == "/profiles":
+            self._json({"profiles": self.engram.get_profiles()})
 
         elif path == "/sessions/timeline":
             self._json({"days": self.engram.get_session_timeline()})

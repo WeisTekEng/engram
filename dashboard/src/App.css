@@ -101,6 +101,24 @@ body {
   border-bottom-color: var(--accent);
 }
 
+/* Profile selector dropdown */
+.profile-select {
+  margin-left: auto;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: calc(4px * var(--font-scale)) calc(8px * var(--font-scale));
+  font-size: calc(13px * var(--font-scale));
+  cursor: pointer;
+  max-width: 200px;
+  flex-shrink: 0;
+}
+.profile-select:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
 /* Cards */
 .card {
   background: var(--surface);

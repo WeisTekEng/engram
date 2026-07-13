@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
+import type { ProfileInfo } from './api';
 import {
   fetchHealth, fetchStats, fetchSkills, searchSkills, searchMemories,
   fetchProcedures, searchProcedures,
@@ -6,6 +7,7 @@ import {
   fetchReflections, searchReflections,
   fetchMetrics, fetchHotCache,
   searchMemoriesFull, forgetMemory,
+  fetchProfiles, fetchEntities,
 } from './api';
 import './App.css';
 
@@ -15,10 +17,16 @@ export default function App() {
   const [tab, setTab] = useState<Tab>('overview');
   const [fontScale, setFontScale] = useState(() => localStorage.getItem('hermes-font-size') || 'large');
   const [selectedMemory, setSelectedMemory] = useState<any>(null);
-  
+  const [activeProfile, setActiveProfile] = useState<string>('');
+  const [profiles, setProfiles] = useState<ProfileInfo[]>([]);
+
   useEffect(() => {
     document.documentElement.setAttribute('data-font', fontScale);
   }, [fontScale]);
+
+  useEffect(() => {
+    fetchProfiles().then(p => { setProfiles(p); });
+  }, []);
 
   const handleForget = async (id: string) => {
     try {
@@ -62,6 +70,17 @@ export default function App() {
             {label}
           </button>
         ))}
+        <select
+          className="profile-select"
+          value={activeProfile}
+          onChange={e => setActiveProfile(e.target.value)}
+          title="Filter by profile"
+        >
+          <option value="">🌐 All profiles</option>
+          {profiles.map(p => (
+            <option key={p.name} value={p.name}>👤 {p.name} ({p.memory_count})</option>
+          ))}
+        </select>
       </nav>
 
       <main className="content">
@@ -75,9 +94,9 @@ export default function App() {
         {tab === 'profile' && <ProfilePanel setSelectedMemory={setSelectedMemory} />}
         {tab === 'synthesize' && <SynthesizePanel />}
         {tab === 'metrics' && <MetricsPanel />}
-        {tab === 'search' && <SearchPanel setSelectedMemory={setSelectedMemory} />}
-        {tab === 'graph' && <KnowledgeGraphPanel setSelectedMemory={setSelectedMemory} />}
-        {tab === 'trust' && <TrustScoringPanel setSelectedMemory={setSelectedMemory} />}
+        {tab === 'search' && <SearchPanel setSelectedMemory={setSelectedMemory} activeProfile={activeProfile} />}
+        {tab === 'graph' && <KnowledgeGraphPanel setSelectedMemory={setSelectedMemory} activeProfile={activeProfile} />}
+        {tab === 'trust' && <TrustScoringPanel setSelectedMemory={setSelectedMemory} activeProfile={activeProfile} />}
         {tab === 'timeline' && <SessionTimelinePanel setSelectedMemory={setSelectedMemory} />}
         {tab === 'how' && <HowPanel />}
       </main>
@@ -539,7 +558,7 @@ function SkillsPanel() {
 
 // ── Search ──
 
-function SearchPanel({ setSelectedMemory }: { setSelectedMemory: (m: any) => void }) {
+function SearchPanel({ setSelectedMemory, activeProfile }: { setSelectedMemory: (m: any) => void; activeProfile?: string }) {
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<any[]>([]);
   const [status, setStatus] = useState('');
@@ -548,7 +567,7 @@ function SearchPanel({ setSelectedMemory }: { setSelectedMemory: (m: any) => voi
     if (!query.trim()) return;
     setStatus('Searching...');
     try {
-      const data = await searchMemories(query);
+      const data = await searchMemories(query, activeProfile || undefined);
       setResults(data.semantic_hits || []);
       setStatus(`${data.count} results`);
     } catch (e: any) { setStatus(`Error: ${e.message}`); }
@@ -580,7 +599,7 @@ function SearchPanel({ setSelectedMemory }: { setSelectedMemory: (m: any) => voi
 
 // ── Knowledge Graph Panel ──
 
-function KnowledgeGraphPanel({ setSelectedMemory }: { setSelectedMemory: (m: any) => void }) {
+function KnowledgeGraphPanel({ setSelectedMemory, activeProfile }: { setSelectedMemory: (m: any) => void; activeProfile?: string }) {
   const [nodes, setNodes] = useState<any[]>([]);
   const [edges, setEdges] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -590,7 +609,7 @@ function KnowledgeGraphPanel({ setSelectedMemory }: { setSelectedMemory: (m: any
     let mounted = true;
     (async () => {
       try {
-        const data = await (await fetch('/entities')).json();
+        const data = await fetchEntities(activeProfile || undefined);
         if (!mounted) return;
         setNodes(data.nodes || []);
         setEdges(data.edges || []);
@@ -598,7 +617,7 @@ function KnowledgeGraphPanel({ setSelectedMemory }: { setSelectedMemory: (m: any
       setLoading(false);
     })();
     return () => { mounted = false; };
-  }, []);
+  }, [activeProfile]);
 
   const [positions, setPositions] = useState<Record<string, {x:number,y:number}>>({});
   const svgW = 700, svgH = 500;
@@ -681,6 +700,7 @@ function KnowledgeGraphPanel({ setSelectedMemory }: { setSelectedMemory: (m: any
         <div className="graph-legend">
           <span><span className="graph-legend-dot" style={{background:'var(--accent)'}} /> category</span>
           <span><span className="graph-legend-dot" style={{background:'var(--green)'}} /> tag</span>
+          {activeProfile && <span className="muted">🔍 filtered: {activeProfile}</span>}
         </div>
         <div className="graph-container">
           <svg viewBox={`0 0 ${svgW} ${svgH}`} width="100%" height={svgH}>
