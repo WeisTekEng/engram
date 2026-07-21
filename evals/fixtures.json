@@ -1,0 +1,93 @@
+{
+  "description": "Retrieval eval fixtures. Each memory gets a stable key; each query lists the keys that SHOULD be recalled. Extend this with real cases whenever recall misbehaves in production — that turns every retrieval bug into a permanent regression test.",
+  "memories": {
+    "buckets-deploy": {
+      "content": "Buckets Android release builds use: npx cap sync android && cd android && ./gradlew bundleRelease. Output AAB lands in app/build/outputs/bundle/release.",
+      "category": "skill",
+      "importance": 0.8
+    },
+    "buckets-keystore": {
+      "content": "The Buckets upload keystore is referenced from android/keystore.properties; never commit it. Key alias is 'upload'.",
+      "category": "skill",
+      "importance": 0.7
+    },
+    "radar-cors": {
+      "content": "RadarDashboards dev server proxies /api to the RadarMonitor WPF host on port 5117 to avoid CORS during local development.",
+      "category": "environment",
+      "importance": 0.6
+    },
+    "vps-deploy": {
+      "content": "Barrels deploys to the DigitalOcean VPS via systemd service barrels.service; restart with sudo systemctl restart barrels after publishing.",
+      "category": "skill",
+      "importance": 0.7
+    },
+    "error-cs8618": {
+      "content": "CS8618 non-nullable property warnings in the order history tracker are fixed by adding required modifiers to the FCC API DTO properties.",
+      "category": "lesson_learned",
+      "importance": 0.6
+    },
+    "kiosk-layout": {
+      "content": "GreenTriangle kiosk layout bug: the dynamic layout hook must recompute on ResizeObserver events, not window.resize, because the kiosk chrome never fires window resize.",
+      "category": "lesson_learned",
+      "importance": 0.7
+    },
+    "user-pref-dark": {
+      "content": "Jeremy prefers dark mode with teal accents across all dashboard projects.",
+      "category": "user_preference",
+      "importance": 0.8
+    },
+    "chart-lib": {
+      "content": "RedBinDashboard uses Chart.js, not Recharts — keep chart code consistent with the existing Chart.js setup.",
+      "category": "environment",
+      "importance": 0.6
+    }
+  },
+  "queries": [
+    {
+      "query": "how do I build the android release for buckets",
+      "expected": ["buckets-deploy"],
+      "acceptable": ["buckets-keystore"]
+    },
+    {
+      "query": "gradlew bundleRelease",
+      "expected": ["buckets-deploy"],
+      "acceptable": ["buckets-keystore"],
+      "note": "exact identifier — keyword path must catch this"
+    },
+    {
+      "query": "CS8618",
+      "expected": ["error-cs8618"],
+      "acceptable": [],
+      "note": "pure error-code lookup — vector-only search historically misses these"
+    },
+    {
+      "query": "CORS problems in radar local dev",
+      "expected": ["radar-cors"],
+      "acceptable": []
+    },
+    {
+      "query": "how to restart the barrels service on the VPS",
+      "expected": ["vps-deploy"],
+      "acceptable": []
+    },
+    {
+      "query": "kiosk layout not updating on resize",
+      "expected": ["kiosk-layout"],
+      "acceptable": []
+    },
+    {
+      "query": "what color scheme does the user like",
+      "expected": ["user-pref-dark"],
+      "acceptable": []
+    },
+    {
+      "query": "which charting library should I use in RedBinDashboard",
+      "expected": ["chart-lib"],
+      "acceptable": []
+    }
+  ],
+  "thresholds": {
+    "recall_at_5": 0.85,
+    "mrr": 0.6
+  }
+}

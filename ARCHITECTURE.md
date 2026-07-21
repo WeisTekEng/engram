@@ -58,8 +58,9 @@ On every turn:
    - Prevents double-scan duplicates (same dir reached via different paths)
 
 2. **Semantic Dedup** (write-time, `Engram.remember()`)
-   - Checks ≥85% cosine similarity against existing memories
+   - Checks ≥85% cosine similarity against existing memories **in the same category**
    - If match found: boosts existing importance, skips new store
+   - Cross-category near-duplicates store as new — merging across categories silently discarded new content and corrupted layer semantics
    - **Bypassed for skills**: SKILL.md files share similar structure (frontmatter + sections) causing false semantic matches. `/skills/index` calls `_semantic.remember()` directly to bypass.
 
 3. **Consolidation** (background daemon, every 30 min)

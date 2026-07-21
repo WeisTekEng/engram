@@ -10,13 +10,33 @@ import threading
 import time
 from collections import defaultdict
 from datetime import datetime
-from http.server import HTTPServer, BaseHTTPRequestHandler
+from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse
 from typing import Optional
 
 from .core import Engram
 
 logger = logging.getLogger(__name__)
+
+# Content types for dashboard static assets
+_STATIC_CONTENT_TYPES = {
+    ".css": "text/css",
+    ".js": "application/javascript",
+    ".mjs": "application/javascript",
+    ".svg": "image/svg+xml",
+    ".png": "image/png",
+    ".ico": "image/x-icon",
+    ".map": "application/json",
+    ".html": "text/html; charset=utf-8",
+    ".woff": "font/woff",
+    ".woff2": "font/woff2",
+}
+
+
+def _dashboard_dist_dir() -> str:
+    return os.path.realpath(
+        os.path.join(os.path.dirname(__file__), "..", "dashboard", "dist")
+    )
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -255,6 +275,56 @@ class _Handler(BaseHTTPRequestHandler):
                 seen.add(sid)
         return len(seen)
 
+
+    def _check_auth(self, path: str) -> bool:
+        """Bearer-token auth when ENGRAM_AUTH_TOKEN is set.
+
+        /health stays open for probes/monitors. Returns True if the
+        request may proceed; otherwise a 401 has been sent.
+        """
+        token = os.environ.get("ENGRAM_AUTH_TOKEN", "").strip()
+        if not token or path == "/health":
+            return True
+        import hmac
+        supplied = self.headers.get("Authorization", "")
+        # Constant-time compare — a == on secrets leaks match length
+        # through timing.
+        if hmac.compare_digest(supplied, f"Bearer {token}"):
+            return True
+        self._track_error("unauthorized")
+        self._json({"error": "unauthorized"}, status=401)
+        return False
+
+    def _serve_static(self, url_path: str) -> bool:
+        """Serve a file from dashboard/dist, refusing anything outside it.
+
+        Returns True if a response was sent (file or 404), so callers can
+        just `return` after. The realpath containment check blocks path
+        traversal (e.g. /assets/../../engram/core.py or /../etc/passwd).
+        """
+        dist_dir = _dashboard_dist_dir()
+        candidate = os.path.realpath(os.path.join(dist_dir, url_path.lstrip("/")))
+        # Containment: resolved path must live inside dist_dir.
+        if candidate != dist_dir and not candidate.startswith(dist_dir + os.sep):
+            self._track_error("path_traversal_blocked")
+            self._json({"error": "not found"}, status=404)
+            return True
+        if not os.path.isfile(candidate):
+            self._track_error("404_not_found")
+            self._json({"error": "not found"}, status=404)
+            return True
+        with open(candidate, "rb") as f:
+            body = f.read()
+        ext = os.path.splitext(candidate)[1].lower()
+        ct = _STATIC_CONTENT_TYPES.get(ext, "application/octet-stream")
+        self.send_response(200)
+        self.send_header("Content-Type", ct)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "public, max-age=3600")
+        self.end_headers()
+        self.wfile.write(body)
+        return True
+
     def log_message(self, format, *args):
         """Suppress default logging to stderr."""
         pass
@@ -285,7 +355,23 @@ class _Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         _start = time.time()
         self._increment_endpoint(path)
+        try:
+            if not self._check_auth(path):
+                return
+            self._route_get(path)
+        except (BrokenPipeError, ConnectionResetError):
+            pass  # client went away mid-response
+        except Exception as e:
+            logger.exception("Unhandled error on GET %s", path)
+            self._track_error(f"unhandled_{type(e).__name__}")
+            try:
+                self._json({"error": f"{type(e).__name__}: {e}"}, status=500)
+            except Exception:
+                pass
+        finally:
+            self._track_latency(path, (time.time() - _start) * 1000)
 
+    def _route_get(self, path):
         if path == "/health":
             stats = self.engram.stats()
             uptime = int(time.time() - type(self)._start_time)
@@ -313,7 +399,35 @@ class _Handler(BaseHTTPRequestHandler):
                 not checks["consolidation"]["enabled"]
                 or checks["consolidation"]["thread_alive"]
             )
+            # Keyword index + embedding-model version checks
+            try:
+                kw_count = self.engram._semantic.keyword_index.count()
+                checks["keyword_index"] = {"status": "ok", "count": kw_count}
+            except Exception as e:
+                checks["keyword_index"] = {"status": "error", "detail": str(e)}
+            mismatch = getattr(self.engram._semantic, "embedding_model_mismatch", None)
+            if mismatch:
+                checks["embedding_model"] = {
+                    "status": "mismatch",
+                    "index_model": mismatch,
+                    "current_model": self.engram._semantic.embedding_model.model_name,
+                    "action": "run scripts/reembed.py",
+                }
+            else:
+                checks["embedding_model"] = {
+                    "status": "ok",
+                    "model": self.engram._semantic.embedding_model.model_name,
+                }
+
             overall = "ok" if (chroma_ok and cons_ok) else "degraded"
+
+            self._ensure_lazy_metrics()
+            with self._metrics_lock:
+                _epts = dict(self._endpoint_counts)
+                _errs = dict(self._error_counts)
+                _lops = dict(self._metrics_layer_ops)
+                _n_skill_searches = len(self._metrics_skill_searches)
+                _n_skill_indexes = len(self._metrics_skill_indexes)
 
             self._json({
                 "status": overall,
@@ -329,17 +443,14 @@ class _Handler(BaseHTTPRequestHandler):
                 "dedup": {
                     "merged_total": self.engram._dedup_merged_count,
                 },
-                "junk_cleanup": {
-                    "total_purged": self.engram._junk_purged_count,
-                },
                 "uptime_seconds": uptime,
                 "metrics": {
-                    "total_requests": sum(self._endpoint_counts.values()) if self._endpoint_counts else 0,
-                    "endpoints": dict(self._endpoint_counts) if self._endpoint_counts else {},
-                    "errors": dict(self._error_counts) if self._error_counts else {},
-                    "layer_ops": dict(self._metrics_layer_ops) if self._metrics_layer_ops else {},
-                    "skill_searches": len(self._metrics_skill_searches),
-                    "skill_indexes": len(self._metrics_skill_indexes),
+                    "total_requests": sum(_epts.values()),
+                    "endpoints": _epts,
+                    "errors": _errs,
+                    "layer_ops": _lops,
+                    "skill_searches": _n_skill_searches,
+                    "skill_indexes": _n_skill_indexes,
                 },
             })
 
@@ -352,24 +463,8 @@ class _Handler(BaseHTTPRequestHandler):
             })
 
         elif path.startswith("/assets/"):
-            # Serve React build assets
-            import os as _os_assets
-            dist_dir = _os_assets.path.join(_os_assets.path.dirname(__file__), '..', 'dashboard', 'dist')
-            asset_path = _os_assets.path.join(dist_dir, path.lstrip('/'))
-            if _os_assets.path.isfile(asset_path):
-                with open(asset_path, 'rb') as f:
-                    body = f.read()
-                ct = 'text/css' if asset_path.endswith('.css') else 'application/javascript'
-                self.send_response(200)
-                self.send_header("Content-Type", ct)
-                self.send_header("Content-Length", str(len(body)))
-                self.send_header("Cache-Control", "public, max-age=3600")
-                self.end_headers()
-                self.wfile.write(body)
-            else:
-                self._track_error("404_not_found")
-                self._track_error("404_not_found")
-                self._json({"error": "not found"}, status=404)
+            # Serve React build assets (traversal-safe)
+            self._serve_static(path)
 
         elif path == "/stats":
             self._json(self.engram.stats())
@@ -506,38 +601,273 @@ class _Handler(BaseHTTPRequestHandler):
                 ]
             })
 
-        elif path == "/metrics":
-            self._json(self._get_metrics())
+        elif path == "/graph":
+            # Return graph data: nodes (memories) + edges (chain within category + cross-category links)
+            from collections import defaultdict as _dd
+            all_items = self.engram._semantic.collection.get(
+                include=["metadatas", "documents"]
+            )
+            nodes = []
+            edges = []
+            seen_ids = set()
+            id_to_category = {}
 
-        elif path == "/distribution":
-            self._json(self.engram.get_distribution())
+            if all_items and all_items["ids"]:
+                for i, mem_id in enumerate(all_items["ids"]):
+                    if mem_id in seen_ids:
+                        continue
+                    seen_ids.add(mem_id)
+                    meta = (all_items["metadatas"] or [{}])[i] or {}
+                    category = meta.get("category", "general")
+                    if "skill" in category.lower():
+                        continue
+                    profile = "unknown"
+                    if category.startswith("profile_"):
+                        profile = category[len("profile_"):]
+                    elif category.startswith("L"):
+                        profile = meta.get("source_profile", "unknown")
+                    content = (all_items["documents"] or [""])[i] or ""
+                    label = content[:60].strip() or mem_id[:20]
+                    importance = float(meta.get("importance", 0.5))
+                    # Skip very long labels (corrupted data)
+                    if len(label) > 100:
+                        label = label[:100]
+                    nodes.append({
+                        "id": mem_id,
+                        "label": label,
+                        "category": profile,
+                        "layer": meta.get("layer", "2"),
+                        "importance": round(importance, 2),
+                    })
+                    id_to_category[mem_id] = profile
 
-        elif path == "/entities":
-            from urllib.parse import parse_qs
-            qs = parse_qs(urlparse(self.path).query)
-            cat_filter = qs.get("category_filter", [None])[0]
-            self._json(self.engram.get_entities(category_filter=cat_filter))
+                # Same-category chain edges
+                cat_nodes = _dd(list)
+                for n in nodes:
+                    cat_nodes[n["category"]].append(n["id"])
+                for cat, nids in cat_nodes.items():
+                    for j in range(min(len(nids) - 1, 100)):
+                        edges.append({"source": nids[j], "target": nids[j + 1], "strength": 0.5})
+
+                # Cross-category: nodes sharing a word
+                word_map = _dd(list)
+                for n in nodes:
+                    words = set(w.lower().strip(".,!?;:()[]{}") for w in n["label"].split() if len(w) > 3)
+                    for w in words:
+                        word_map[w].append(n["id"])
+                cross = 0
+                for word, nids in word_map.items():
+                    if len(nids) > 1 and len(nids) < 20:
+                        cats = set(id_to_category[nid] for nid in nids)
+                        if len(cats) > 1:
+                            for j in range(len(nids) - 1):
+                                if id_to_category[nids[j]] != id_to_category[nids[j + 1]]:
+                                    edges.append({"source": nids[j], "target": nids[j + 1], "strength": 0.25})
+                                    cross += 1
+                                    if cross >= 80:
+                                        break
+                    if cross >= 80:
+                        break
+
+            self._json({"nodes": nodes, "edges": edges, "node_count": len(nodes), "edge_count": len(edges)})
 
         elif path == "/profiles":
-            self._json({"profiles": self.engram.get_profiles()})
+            # List all known profiles with memory counts
+            from collections import defaultdict as _dd_p
+            all_items = self.engram._semantic.collection.get(include=["metadatas"])
+            profile_counts = _dd_p(int)
+            seen = set()
+            if all_items and all_items["ids"]:
+                for i, mem_id in enumerate(all_items["ids"]):
+                    if mem_id in seen:
+                        continue
+                    seen.add(mem_id)
+                    meta = (all_items["metadatas"] or [{}])[i] or {}
+                    cat = meta.get("category", "general")
+                    if "skill" in cat.lower():
+                        continue
+                    profile = "unknown"
+                    if cat.startswith("profile_"):
+                        profile = cat[len("profile_"):]
+                    elif cat.startswith("L"):
+                        profile = meta.get("source_profile", "unknown")
+                    profile_counts[profile] += 1
+            profiles = sorted([{"name": p, "count": c} for p, c in profile_counts.items()],
+                              key=lambda x: -x["count"])
+            self._json({"profiles": profiles, "total": len(profiles)})
 
-        elif path == "/sessions/timeline":
-            self._json({"days": self.engram.get_session_timeline()})
+        elif path == "/memory":
+            # Get a single memory by ID
+            from urllib.parse import parse_qs
+            params = parse_qs(urlparse(self.path).query)
+            mem_id = params.get("id", [""])[0]
+            if not mem_id:
+                self._json({"error": "missing id param"}, status=400)
+                return
+            try:
+                all_data = self.engram._semantic.collection.get(
+                    ids=[mem_id], include=["metadatas", "documents"]
+                )
+                if not all_data or not all_data["ids"]:
+                    self._json({"error": "not found"}, status=404)
+                    return
+                meta = (all_data["metadatas"] or [{}])[0] or {}
+                self._json({
+                    "id": mem_id,
+                    "content": (all_data["documents"] or [""])[0] or "",
+                    "category": meta.get("category", "general"),
+                    "importance": float(meta.get("importance", 0.5)),
+                    "access_count": int(meta.get("access_count", 0)),
+                    "created_at": meta.get("created_at", ""),
+                    "metadata": {k: v for k, v in meta.items() if k not in ("category", "importance", "access_count", "created_at", "content_hash")},
+                })
+            except Exception as e:
+                self._json({"error": str(e)}, status=500)
 
-        elif path.startswith("/related/"):
-            mem_id = path.split("/")[-1]
-            if mem_id:
-                related = self.engram.get_related(mem_id)
-                self._json({"memory_id": mem_id, "related": related, "count": len(related)})
-            else:
-                self._json({"error": "missing memory_id"})
+        elif path == "/related":
+            # Find memories related (similar) to a given memory ID
+            from urllib.parse import parse_qs
+            params = parse_qs(urlparse(self.path).query)
+            mem_id = params.get("id", [""])[0]
+            if not mem_id:
+                self._json({"error": "missing id param"}, status=400)
+                return
+            try:
+                all_data = self.engram._semantic.collection.get(
+                    ids=[mem_id], include=["documents"]
+                )
+                if not all_data or not all_data["ids"] or not all_data["documents"]:
+                    self._json({"error": "not found", "related": []})
+                    return
+                content = all_data["documents"][0] or ""
+                # Use recall with the content as query
+                result = self.engram.recall(query=content[:200], limit=15, min_score=0.2)
+                related = []
+                for h in result.unified:
+                    mid = h.get("id", "") or h.get("memory_id", "")
+                    if mid and mid != mem_id:
+                        related.append({
+                            "id": mid,
+                            "content": h["content"][:200],
+                            "category": h.get("category", ""),
+                            "score": round(h["score"], 3),
+                        })
+                self._json({"related": related, "count": len(related)})
+            except Exception as e:
+                self._json({"error": str(e), "related": []}, status=500)
 
-        elif path.startswith("/memory/"):
-            mem_id = path.split("/")[-1]
-            if mem_id:
-                self._json(self.engram.get_memory(mem_id) or {"error": "not_found"})
-            else:
-                self._json({"error": "missing memory_id"})
+        elif path == "/timeline":
+            # Memories sorted by creation time (most recent first)
+            all_items = self.engram._semantic.collection.get(
+                include=["metadatas", "documents"]
+            )
+            entries = []
+            seen = set()
+            if all_items and all_items["ids"]:
+                for i, mem_id in enumerate(all_items["ids"]):
+                    if mem_id in seen:
+                        continue
+                    seen.add(mem_id)
+                    meta = (all_items["metadatas"] or [{}])[i] or {}
+                    cat = meta.get("category", "general")
+                    if "skill" in cat.lower():
+                        continue
+                    ts = meta.get("created_at", "")
+                    content = (all_items["documents"] or [""])[i] or ""
+                    entries.append({
+                        "id": mem_id,
+                        "content": content[:120],
+                        "category": cat,
+                        "profile": cat[len("profile_"):] if cat.startswith("profile_") else "unknown",
+                        "importance": float(meta.get("importance", 0.5)),
+                        "created_at": ts,
+                    })
+            # Sort by created_at descending (most recent first), unknown timestamps last
+            def _sort_key(e):
+                t = e["created_at"]
+                if t:
+                    return t
+                return "0"
+            entries.sort(key=_sort_key, reverse=True)
+            self._json({"entries": entries[:100], "total": len(entries)})
+
+        elif path == "/trust":
+            # Trust/importance scores — aggregate by profile and layer
+            all_items = self.engram._semantic.collection.get(
+                include=["metadatas", "documents"]
+            )
+            profiles = {}
+            total_avg = 0
+            total_count = 0
+            seen = set()
+            if all_items and all_items["ids"]:
+                for i, mem_id in enumerate(all_items["ids"]):
+                    if mem_id in seen:
+                        continue
+                    seen.add(mem_id)
+                    meta = (all_items["metadatas"] or [{}])[i] or {}
+                    cat = meta.get("category", "general")
+                    if "skill" in cat.lower():
+                        continue
+                    profile = "unknown"
+                    if cat.startswith("profile_"):
+                        profile = cat[len("profile_"):]
+                    imp = float(meta.get("importance", 0.5))
+                    acc = int(meta.get("access_count", 0))
+                    if profile not in profiles:
+                        profiles[profile] = {"count": 0, "total_imp": 0, "total_acc": 0, "max_imp": 0, "max_acc": 0}
+                    p = profiles[profile]
+                    p["count"] += 1
+                    p["total_imp"] += imp
+                    p["total_acc"] += acc
+                    p["max_imp"] = max(p["max_imp"], imp)
+                    p["max_acc"] = max(p["max_acc"], acc)
+                    total_avg += imp
+                    total_count += 1
+            # Calculate averages
+            result_profiles = []
+            for name, data in sorted(profiles.items(), key=lambda x: -x[1]["count"]):
+                result_profiles.append({
+                    "name": name,
+                    "count": data["count"],
+                    "avg_importance": round(data["total_imp"] / data["count"], 3) if data["count"] else 0,
+                    "max_importance": data["max_imp"],
+                    "avg_recalls": round(data["total_acc"] / data["count"], 1) if data["count"] else 0,
+                    "max_recalls": data["max_acc"],
+                })
+            self._json({
+                "profiles": result_profiles,
+                "overall_avg_importance": round(total_avg / total_count, 3) if total_count else 0,
+                "total_memories": total_count,
+            })
+
+        elif path == "/synth":
+            # Synthesis / summary — aggregate stats
+            stats = self.engram.stats()
+            layers = stats.get("layers", {})
+            sem = stats.get("semantic_index", {})
+            self._json({
+                "total_memories": sem.get("total_memories", 0),
+                "categories": sem.get("categories", []),
+                "layer_counts": {
+                    "1_hot": layers.get("L1_hot", 0),
+                    "2_semantic": layers.get("L2_semantic", 0),
+                    "3_procedural": layers.get("L3_procedural", 0),
+                    "4_episodic": layers.get("L4_episodic", 0),
+                    "5_reflection": layers.get("L5_reflection", 0),
+                },
+                "embedding_model": sem.get("embedding_model", ""),
+                "persist_dir": sem.get("persist_dir", ""),
+                "hot_cache_size": stats.get("hot_cache_size", 0),
+                "consolidation": {
+                    "enabled": stats.get("consolidation", {}).get("enabled", False),
+                    "last_run": stats.get("consolidation", {}).get("last_run", ""),
+                    "thread_alive": stats.get("consolidation", {}).get("thread_alive", False),
+                },
+            })
+
+        elif path == "/metrics":
+            self._json(self._get_metrics())
 
         elif path == "/dashboard" or path == "/":
             body = self.dashboard_html.encode()
@@ -548,52 +878,53 @@ class _Handler(BaseHTTPRequestHandler):
             self.wfile.write(body)
 
         else:
-            # SPA catch-all: serve the React dashboard for any non-API path.
-            # First try static files (favicon, icons, etc. in dist root),
-            # then serve index.html for client-side routing.
-            import os as _os_static
-            dist_dir = _os_static.path.join(_os_static.path.dirname(__file__), '..', 'dashboard', 'dist')
-            asset_path = _os_static.path.join(dist_dir, path.lstrip('/'))
-            if _os_static.path.isfile(asset_path):
-                with open(asset_path, 'rb') as f:
-                    body = f.read()
-                ct = 'image/svg+xml' if asset_path.endswith('.svg') else 'application/octet-stream'
-                self.send_response(200)
-                self.send_header("Content-Type", ct)
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
-            elif self.dashboard_html:
-                # Serve SPA HTML for any client-side route
-                body = self.dashboard_html.encode()
-                self.send_response(200)
-                self.send_header("Content-Type", "text/html; charset=utf-8")
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
-            else:
-                self._json({"error": "not found"}, status=404)
-        # Track latency at end of do_GET
-        _elapsed = (time.time() - _start) * 1000
-        self._track_latency(path, _elapsed)
+            # Try serving from dashboard dist (favicon, icons, etc.) —
+            # traversal-safe, 404s anything outside the dist directory.
+            self._serve_static(path)
 
     def do_POST(self):
         path = urlparse(self.path).path
         _start = time.time()
         self._increment_endpoint(path)
+        try:
+            if not self._check_auth(path):
+                return
+            self._route_post(path, _start)
+        except (BrokenPipeError, ConnectionResetError):
+            pass  # client went away mid-response
+        except Exception as e:
+            logger.exception("Unhandled error on POST %s", path)
+            self._track_error(f"unhandled_{type(e).__name__}")
+            try:
+                self._json({"error": f"{type(e).__name__}: {e}"}, status=500)
+            except Exception:
+                pass
+        finally:
+            self._track_latency(path, (time.time() - _start) * 1000)
 
+    def _route_post(self, path, _start):
         if path == "/remember":
             data = self._read_json()
+            content = (data.get("content") or "").strip()
+            if not content:
+                self._track_error("empty_content")
+                self._json(
+                    {"error": "content is required and must be non-empty"},
+                    status=400,
+                )
+                return
             info = self.engram.remember_with_info(
-                content=data.get("content", ""),
+                content=content,
                 layer=data.get("layer", 2),
                 category=data.get("category", "general"),
                 importance=data.get("importance", 0.5),
                 metadata=data.get("metadata"),
+                scope=data.get("scope") or "shared",
+                agent_id=data.get("agent_id")
+                    or self.headers.get("X-Agent-ID", ""),
+                session_id=data.get("session_id")
+                    or self.headers.get("X-Session-ID", ""),
             )
-            if info.get("rejected"):
-                self._json({"status": "rejected", "reason": info.get("reason", "junk_detected")})
-                return
             # Track merge behavior for /metrics
             self._log_remember(merged=info["merged"])
             resp = {"memory_id": info["memory_id"], "merged": info["merged"]}
@@ -604,6 +935,58 @@ class _Handler(BaseHTTPRequestHandler):
                 resp["status"] = "stored"
             self._json(resp)
 
+        elif path == "/memory/supersede":
+            data = self._read_json()
+            old_id = (data.get("old_memory_id") or "").strip()
+            new_content = (data.get("new_content") or "").strip()
+            if not old_id or not new_content:
+                self._track_error("bad_supersede")
+                self._json({"error": "old_memory_id and new_content are required"}, status=400)
+                return
+            try:
+                out = self.engram.supersede(
+                    old_memory_id=old_id,
+                    new_content=new_content,
+                    category=data.get("category"),
+                    importance=data.get("importance"),
+                    metadata=data.get("metadata"),
+                )
+            except KeyError:
+                self._json({"error": f"memory not found: {old_id}"}, status=404)
+                return
+            self._json({"status": "superseded", **out})
+
+        elif path == "/memory/feedback":
+            data = self._read_json()
+            mem_id = (data.get("memory_id") or "").strip()
+            if not mem_id or "helpful" not in data:
+                self._track_error("bad_feedback")
+                self._json({"error": "memory_id and helpful (bool) are required"}, status=400)
+                return
+            try:
+                out = self.engram.feedback(
+                    memory_id=mem_id,
+                    helpful=bool(data.get("helpful")),
+                    note=data.get("note", ""),
+                )
+            except KeyError:
+                self._json({"error": f"memory not found: {mem_id}"}, status=404)
+                return
+            self._json({"status": "recorded", **out})
+
+        elif path == "/consolidate/summarize":
+            data = self._read_json()
+            report = self.engram.summarize_episodes(
+                dry_run=bool(data.get("dry_run", False)))
+            self._json(report)
+
+        elif path == "/snapshot":
+            snap_path = self.engram.snapshot()
+            if snap_path:
+                self._json({"status": "ok", "path": snap_path})
+            else:
+                self._json({"error": "snapshot failed"}, status=500)
+
         elif path == "/recall":
             data = self._read_json()
             result = self.engram.recall(
@@ -612,6 +995,11 @@ class _Handler(BaseHTTPRequestHandler):
                 limit=data.get("limit", 10),
                 min_score=data.get("min_score", 0.3),
                 category_filter=data.get("category_filter"),
+                scope=data.get("scope"),
+                since=data.get("since"),
+                until=data.get("until"),
+                include_archived=bool(data.get("include_archived", False)),
+                hybrid=bool(data.get("hybrid", True)),
             )
             # Auto-log metrics from unified results
             unified = result.unified
@@ -641,25 +1029,17 @@ class _Handler(BaseHTTPRequestHandler):
             self._increment_layer_op("forget")
             self._json({"status": "deleted" if ok else "not_found"})
 
-        elif path.startswith("/memory/"):
-            # GET /memory/<id> — fetch a single memory with full metadata
-            mem_id = path.split("/")[-1]
-            if not mem_id or mem_id.strip() == "":
-                data = self._read_json()
-                mem_id = data.get("memory_id", "")
-            if mem_id:
-                self._json(self.engram.get_memory(mem_id) or {"error": "not_found"})
-            else:
-                self._json({"error": "missing memory_id"})
-
         # ── Skills endpoints (Layer 3: Procedural Memory) ──
 
         elif path == "/skills/search":
             data = self._read_json()
+            limit = data.get("limit", 5)
+            # Recall a larger pool, THEN filter to skills — otherwise
+            # non-skill memories crowd skills out of a small unified list.
             result = self.engram.recall(
                 query=data.get("query", ""),
                 layers=data.get("layers"),
-                limit=data.get("limit", 5),
+                limit=max(limit * 4, 20),
                 min_score=data.get("min_score", 0.2),
             )
             # Filter to only skill-category memories from ALL layers (unified crosses L2-L5)
@@ -670,7 +1050,7 @@ class _Handler(BaseHTTPRequestHandler):
                  "category": item.get("metadata", {}).get("skill_category", "")}
                 for item in result.unified
                 if "skill" in (item.get("category", "") or "")
-            ]
+            ][:limit]
             self._log_skill_search(
                 query=data.get("query", ""),
                 count=len(skill_hits),
@@ -830,8 +1210,13 @@ class _Handler(BaseHTTPRequestHandler):
 
         elif path == "/procedures/remember":
             data = self._read_json()
+            content = (data.get("content") or "").strip()
+            if not content:
+                self._track_error("empty_content")
+                self._json({"error": "content is required and must be non-empty"}, status=400)
+                return
             memory_id = self.engram._semantic.remember(
-                content=data.get("content", ""),
+                content=content,
                 category="L3_procedural_procedural",
                 importance=data.get("importance", 0.7),
                 metadata={
@@ -878,8 +1263,13 @@ class _Handler(BaseHTTPRequestHandler):
 
         elif path == "/episodes/remember":
             data = self._read_json()
+            content = (data.get("content") or "").strip()
+            if not content:
+                self._track_error("empty_content")
+                self._json({"error": "content is required and must be non-empty"}, status=400)
+                return
             memory_id = self.engram._semantic.remember(
-                content=data.get("content", ""),
+                content=content,
                 category="L4_episodic_session",
                 importance=data.get("importance", 0.6),
                 metadata={
@@ -946,8 +1336,13 @@ class _Handler(BaseHTTPRequestHandler):
 
         elif path == "/reflect":
             data = self._read_json()
+            content = (data.get("content") or "").strip()
+            if not content:
+                self._track_error("empty_content")
+                self._json({"error": "content is required and must be non-empty"}, status=400)
+                return
             memory_id = self.engram._semantic.remember(
-                content=data.get("content", ""),
+                content=content,
                 category="L5_reflection_insight",
                 importance=data.get("importance", 0.8),
                 metadata={
@@ -1010,12 +1405,6 @@ class _Handler(BaseHTTPRequestHandler):
 
         else:
             self._json({"error": "not found"}, status=404)
-        # Track latency at end of do_POST
-        _elapsed = (time.time() - _start) * 1000
-        self._track_latency(path, _elapsed)
-        # Track latency at end of do_POST
-        _elapsed = (time.time() - _start) * 1000
-        self._track_latency(path, _elapsed)
 
 
 class EngramServer:
@@ -1033,11 +1422,12 @@ class EngramServer:
         port: int = 8092,
         auto_bootstrap: bool = True,
         budget_max_chars: int = 2000,
+        embedding_model=None,
     ):
         self.persist_dir = persist_dir
         self.host = host
         self.port = port
-        self._httpd: Optional[HTTPServer] = None
+        self._httpd: Optional[ThreadingHTTPServer] = None
         self._engram: Optional[Engram] = None
 
         # Create the Engram instance (keeps ChromaDB open)
@@ -1045,6 +1435,7 @@ class EngramServer:
             persist_dir=persist_dir,
             budget_max_chars=budget_max_chars,
             auto_bootstrap=auto_bootstrap,
+            embedding_model=embedding_model,
         )
 
         # Pre-warm the embedding model so first request is fast
@@ -1067,7 +1458,12 @@ class EngramServer:
         _Handler.engram = self._engram
         _Handler.dashboard_html = self.dashboard_html
 
-        self._httpd = HTTPServer((self.host, self.port), _Handler)
+        # ThreadingHTTPServer: a slow request (e.g. /skills/index walking
+        # disk and embedding hundreds of files) no longer blocks every
+        # other client. Engram's L1 is lock-guarded and ChromaDB handles
+        # concurrent access; metrics were already lock-protected.
+        self._httpd = ThreadingHTTPServer((self.host, self.port), _Handler)
+        self._httpd.daemon_threads = True
 
         # If port=0, read the assigned port
         if self.port == 0:
@@ -1244,7 +1640,7 @@ h1 { font-size: calc(24px * var(--font-scale)); margin-bottom: calc(16px * var(-
   <div class="card">
     <h2>🔍 Search Memories</h2>
     <div style="display:flex;gap:8px;margin:12px 0">
-      <input id="search-input" type="text" placeholder="Search memories..." style="flex:1;padding:8px;background:var(--bg);border:1px solid var(--border);color:var(--text);font-size:inherit;border-radius:4px" onkeydown="if(event.key===Enter)searchMemories()">
+      <input id="search-input" type="text" placeholder="Search memories..." style="flex:1;padding:8px;background:var(--bg);border:1px solid var(--border);color:var(--text);font-size:inherit;border-radius:4px" onkeydown="if(event.key==='Enter')searchMemories()">
       <button onclick="searchMemories()" style="padding:8px 16px;background:var(--accent);color:var(--bg);border:none;border-radius:4px;cursor:pointer;font-size:inherit">Search</button>
     </div>
     <div id="search-status" style="color:var(--muted);margin-bottom:8px"></div>
@@ -1257,7 +1653,7 @@ h1 { font-size: calc(24px * var(--font-scale)); margin-bottom: calc(16px * var(-
 function showTab(name) {
   document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
   document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
-  const idx = {{'overview':1,'layer1':2,'layer2':3,'how':4,'search':5}[name] || 4};
+  const idx = {'overview':1,'layer1':2,'layer2':3,'how':4,'search':5}[name] || 4;
   document.querySelector(`.tab:nth-child(${idx})`).classList.add('active');
   document.getElementById(name).classList.add('active');
   if (name === 'layer1') refreshLayer1();

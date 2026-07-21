@@ -15,13 +15,17 @@ Tools appear as mcp_engram_* in the agent's tool list.
 from __future__ import annotations
 
 import json
+import os
 import urllib.request
 import urllib.error
 from typing import Any
 
 from mcp.server import FastMCP
 
-ENGRAM_BASE = "http://127.0.0.1:8092"
+ENGRAM_BASE = os.environ.get(
+    "ENGRAM_API_URL",
+    f"http://127.0.0.1:{os.environ.get('ENGRAM_PORT', '8092')}",
+)
 TIMEOUT = 15
 
 mcp = FastMCP("engram", instructions="Query Engram's semantic memory: skill search, memory recall, knowledge storage.")

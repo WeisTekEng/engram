@@ -10,6 +10,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import List, Optional, Dict, Any
 import hashlib
+import json
+import logging
 import uuid
 
 try:
@@ -20,6 +22,8 @@ except ImportError:
     HAS_CHROMA = False
 
 from ..utils.embedding import EmbeddingModel
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -86,6 +90,46 @@ class SemanticIndex:
             metadata={"hnsw:space": "cosine"},
         )
 
+        # Keyword (FTS5) sidecar for hybrid search — kept in sync on
+        # every write. Auto-rebuilds from Chroma if it's missing/empty
+        # while the collection isn't (e.g. first boot after upgrade).
+        from .keyword_index import KeywordIndex
+        self.keyword_index = KeywordIndex(self.persist_dir)
+        try:
+            if self.keyword_index.count() == 0 and self.collection.count() > 0:
+                n = self.keyword_index.rebuild(self.collection)
+                logger.info("Keyword index rebuilt from ChromaDB: %d memories", n)
+        except Exception as e:
+            logger.warning("Keyword index rebuild check failed: %s", e)
+
+        # Embedding model versioning: swapping models silently corrupts
+        # the similarity space. Record the model on first use; warn loudly
+        # on mismatch (scripts/reembed.py migrates).
+        self.embedding_model_mismatch: Optional[str] = None
+        marker_path = os.path.join(self.persist_dir, "embedding_model.json")
+        try:
+            if os.path.exists(marker_path):
+                with open(marker_path) as f:
+                    marker = json.load(f)
+                stored = marker.get("model_name", "")
+                if stored and stored != self.embedding_model.model_name:
+                    self.embedding_model_mismatch = stored
+                    logger.error(
+                        "EMBEDDING MODEL MISMATCH: index was built with %r "
+                        "but current model is %r. Similarity scores are "
+                        "unreliable — run scripts/reembed.py to migrate.",
+                        stored, self.embedding_model.model_name,
+                    )
+            else:
+                with open(marker_path, "w") as f:
+                    json.dump({
+                        "model_name": self.embedding_model.model_name,
+                        "dimensions": self.embedding_model.dimensions,
+                        "recorded_at": datetime.now().isoformat(),
+                    }, f)
+        except Exception as e:
+            logger.warning("Embedding model marker check failed: %s", e)
+
     def __del__(self):
         """Attempt to close ChromaDB on deletion."""
         try:
@@ -112,10 +156,8 @@ class SemanticIndex:
             memory_id: Unique identifier for the stored memory.
         """
         memory_id = hashlib.sha256(
-            f"{category}:{content}:{datetime.now().isoformat()}".encode()
+            f"{category}:{content}:{datetime.now().isoformat()}:{uuid.uuid4().hex}".encode()
         ).hexdigest()[:16]
-
-        # Generate embedding
         embedding = self.embedding_model.embed_single(content)
 
         # Store in ChromaDB
@@ -128,9 +170,15 @@ class SemanticIndex:
                 "importance": importance,
                 "created_at": datetime.now().isoformat(),
                 "content_hash": hashlib.md5(content.encode()).hexdigest(),
+                "embedding_model": self.embedding_model.model_name,
                 **(metadata or {}),
             }],
         )
+
+        try:
+            self.keyword_index.add(memory_id, content, category)
+        except Exception as e:
+            logger.warning("keyword index add failed: %s", e)
 
         return memory_id
 
@@ -155,7 +203,7 @@ class SemanticIndex:
         # Generate query embedding
         query_embedding = self.embedding_model.embed_single(query)
 
-        # Build filter (exact match on category — profile isolation uses e.g. "profile_vulcan")
+        # Build filter (exact match only — ChromaDB where doesn't support prefix)
         where_filter = None
         if category_filter:
             where_filter = {"category": category_filter}
@@ -187,6 +235,10 @@ class SemanticIndex:
                         category=meta.get("category", "general"),
                         importance=float(meta.get("importance", 0.5)),
                         created_at=meta.get("created_at", datetime.now().isoformat()),
+                        last_accessed_at=meta.get(
+                            "last_accessed_at", datetime.now().isoformat()
+                        ),
+                        access_count=int(meta.get("access_count", 0)),
                         metadata=meta,
                     )
                     search_results.append(SearchResult(memory=memory, score=score))
@@ -197,26 +249,13 @@ class SemanticIndex:
         """Delete a memory by ID. Returns True if deleted."""
         try:
             self.collection.delete(ids=[memory_id])
+            try:
+                self.keyword_index.delete(memory_id)
+            except Exception as e:
+                logger.warning("keyword index delete failed: %s", e)
             return True
         except Exception:
             return False
-
-    def get_memory(self, memory_id: str) -> Optional[dict]:
-        """Fetch a single memory with full metadata by ID."""
-        try:
-            result = self.collection.get(ids=[memory_id], include=["metadatas", "documents"])
-            if result and result["ids"] and len(result["ids"]) > 0:
-                meta = (result["metadatas"] or [{}])[0] or {}
-                return {
-                    "id": result["ids"][0],
-                    "content": result["documents"][0] if result.get("documents") else "",
-                    "category": meta.get("category", ""),
-                    "importance": meta.get("importance", 0.5),
-                    "metadata": meta,
-                }
-        except Exception:
-            pass
-        return None
 
     def count(self) -> int:
         """Total number of stored memories."""
@@ -298,11 +337,16 @@ class SemanticIndex:
             results = self.collection.get(ids=list(memory_ids), include=["metadatas"])
             if not results or not results["ids"]:
                 return
+            now_iso = datetime.now().isoformat()
             new_metadatas = []
             for meta in (results["metadatas"] or []):
                 m = dict(meta) if meta else {}
                 count = int(m.get("access_count", 0))
                 m["access_count"] = count + 1
+                # Decay runs on idle time, so access must leave a
+                # timestamp — access_count alone can't express "used
+                # recently".
+                m["last_accessed_at"] = now_iso
                 new_metadatas.append(m)
             self.collection.update(ids=results["ids"], metadatas=new_metadatas)
         except Exception:
@@ -315,6 +359,10 @@ class SemanticIndex:
             del self.client
         except Exception:
             pass
+        try:
+            self.keyword_index.close()
+        except Exception:
+            pass
 
     def clear(self) -> None:
         """Delete all memories. Irreversible!"""
@@ -323,6 +371,10 @@ class SemanticIndex:
             name=self.collection.name,
             metadata={"hnsw:space": "cosine"},
         )
+        try:
+            self.keyword_index.clear()
+        except Exception as e:
+            logger.warning("keyword index clear failed: %s", e)
 
     def stats(self) -> Dict[str, Any]:
         """Get collection statistics."""
@@ -357,7 +409,7 @@ class SemanticIndex:
             metadata = mem.get("metadata", {})
 
             memory_id = hashlib.sha256(
-                f"{category}:{content}:{datetime.now().isoformat()}".encode()
+                f"{category}:{content}:{datetime.now().isoformat()}:{uuid.uuid4().hex}".encode()
             ).hexdigest()[:16]
             ids.append(memory_id)
 
@@ -369,6 +421,7 @@ class SemanticIndex:
                 "importance": importance,
                 "created_at": datetime.now().isoformat(),
                 "content_hash": hashlib.md5(content.encode()).hexdigest(),
+                "embedding_model": self.embedding_model.model_name,
                 **metadata,
             })
 
@@ -378,6 +431,13 @@ class SemanticIndex:
             documents=documents,
             metadatas=metadatas,
         )
+
+        try:
+            self.keyword_index.add_batch(
+                [(i, d, m.get("category", "")) for i, d, m in zip(ids, documents, metadatas)]
+            )
+        except Exception as e:
+            logger.warning("keyword index batch add failed: %s", e)
 
         return ids
 

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import threading
 import time
 from typing import Any
@@ -23,8 +24,13 @@ from mcp.server.fastmcp import FastMCP
 
 logger = logging.getLogger("engram.mcp")
 
-# Engram's own HTTP API — MCP server proxies through this
-ENGRAM_API = "http://127.0.0.1:8092"
+# Engram's own HTTP API — MCP server proxies through this.
+# Respects the same env vars server_daemon uses, so changing ENGRAM_PORT
+# doesn't silently orphan the MCP proxy.
+ENGRAM_API = os.environ.get(
+    "ENGRAM_API_URL",
+    f"http://127.0.0.1:{os.environ.get('ENGRAM_PORT', '8092')}",
+)
 
 mcp = FastMCP(
     "Engram",
@@ -43,7 +49,14 @@ _client: httpx.Client | None = None
 def _api() -> httpx.Client:
     global _client
     if _client is None:
-        _client = httpx.Client(base_url=ENGRAM_API, timeout=15.0)
+        headers = {}
+        token = os.environ.get("ENGRAM_AUTH_TOKEN", "").strip()
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+        agent = os.environ.get("HERMES_AGENT_ID", "").strip()
+        if agent:
+            headers["X-Agent-ID"] = agent
+        _client = httpx.Client(base_url=ENGRAM_API, timeout=15.0, headers=headers)
     return _client
 
 
@@ -71,8 +84,10 @@ def search_skills(
         "/skills/search",
         {"query": query, "limit": limit, "min_score": min_score},
     )
-    # result is already a dict from _post
-    hits = result.get("results", [])
+    # The HTTP API returns hits under "skills" (see server.py /skills/search).
+    # This previously read "results", which never exists — so this tool
+    # returned an empty list for every query.
+    hits = result.get("skills", [])
     if not hits:
         return json.dumps({"count": 0, "results": []})
     return json.dumps(
@@ -99,19 +114,36 @@ def recall(
     query: str,
     min_score: float = 0.3,
     limit: int = 5,
+    scope: str = "",
+    since: str = "",
+    until: str = "",
 ) -> str:
-    """Recall memories semantically matching *query*."""
-    result = _post("/recall", {"query": query, "min_score": min_score, "limit": limit})
+    """Recall memories matching *query* (hybrid vector + keyword search).
+
+    scope: restrict to a namespace (plus shared memories).
+    since/until: ISO 8601 bounds on when the memory was created.
+    Returned memory_id values can be passed to engram_feedback /
+    engram_supersede."""
+    body: dict[str, Any] = {"query": query, "min_score": min_score, "limit": limit}
+    if scope:
+        body["scope"] = scope
+    if since:
+        body["since"] = since
+    if until:
+        body["until"] = until
+    result = _post("/recall", body)
     return json.dumps(
         {
             "count": result.get("count", 0),
             "unified": [
                 {
+                    "memory_id": u.get("memory_id", ""),
                     "content": u.get("content", "")[:200],
                     "layer": u.get("layer", "?"),
                     "score": round(u.get("combined_score", u.get("score", 0)), 3),
                     "category": u.get("category", ""),
                     "importance": u.get("importance", 0),
+                    "keyword_match": u.get("keyword_match", False),
                 }
                 for u in result.get("unified", [])
             ],
@@ -128,8 +160,13 @@ def remember(
     content: str,
     category: str = "general",
     importance: float = 0.5,
+    scope: str = "shared",
 ) -> str:
-    """Store *content* into Engram's semantic memory."""
+    """Store *content* into Engram's semantic memory.
+
+    scope: "shared" (default, visible to all agents) or a private
+    namespace like your agent name — private memories only surface for
+    recalls that ask for that scope."""
     result = _post(
         "/remember",
         {
@@ -137,14 +174,18 @@ def remember(
             "layer": 2,
             "category": category,
             "importance": importance,
+            "scope": scope or "shared",
             "metadata": {"source": "mcp-client"},
         },
     )
     return json.dumps(
         {
-            "status": "stored",
+            # "merged" means the content was absorbed into an existing
+            # near-duplicate memory instead of being stored as new.
+            "status": result.get("status", "stored"),
             "memory_id": result.get("memory_id", ""),
-            "dedup_merged": result.get("dedup_merged", False),
+            "merged": result.get("merged", False),
+            "new_importance": result.get("new_importance"),
         },
         indent=2,
     )
@@ -223,6 +264,40 @@ def index_skills() -> str:
 
 
 @mcp.tool(
+    name="engram_supersede",
+    description="Replace a stale memory with an updated belief. The old memory is archived (no longer recalled) and linked to its replacement. Use when something has CHANGED (\'we switched from X to Y\'), not for brand-new facts.",
+)
+def supersede(
+    old_memory_id: str,
+    new_content: str,
+    importance: float = -1.0,
+) -> str:
+    """Archive *old_memory_id* and store *new_content* in its place."""
+    body: dict[str, Any] = {"old_memory_id": old_memory_id, "new_content": new_content}
+    if importance >= 0:
+        body["importance"] = importance
+    result = _post("/memory/supersede", body)
+    return json.dumps(result, indent=2)
+
+
+@mcp.tool(
+    name="engram_feedback",
+    description="Report whether a recalled memory was actually useful. Helpful votes boost its importance and promotion; repeated unhelpful votes decay and eventually archive it. Call this after acting on a recalled memory.",
+)
+def feedback(
+    memory_id: str,
+    helpful: bool,
+    note: str = "",
+) -> str:
+    """Record a helpful/unhelpful vote for *memory_id*."""
+    result = _post(
+        "/memory/feedback",
+        {"memory_id": memory_id, "helpful": helpful, "note": note},
+    )
+    return json.dumps(result, indent=2)
+
+
+@mcp.tool(
     name="engram_health",
     description="Check if Engram server is running and get basic stats.",
 )
@@ -239,7 +314,11 @@ def health() -> str:
             "status": result.get("status", "?"),
             "uptime_seconds": result.get("uptime_seconds", 0),
             "total_memories": result.get("total_memories", 0),
-            "skills_indexed": result.get("skills_indexed", 0),
+            "layers": {
+                k: v.get("count", 0)
+                for k, v in (result.get("layers") or {}).items()
+            },
+            "checks": result.get("checks", {}),
         },
         indent=2,
     )

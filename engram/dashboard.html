@@ -14,8 +14,6 @@
   --accent: #58a6ff;
   --green: #3fb950;
   --orange: #d2991d;
-  --purple: #6c5ce7;
-  --success: #00e676;
   --font-scale: 1.25;
 }
 * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -28,9 +26,8 @@ body {
 }
 h1 { font-size: calc(24px * var(--font-scale)); margin-bottom: calc(16px * var(--font-scale)); }
 h2 { margin-bottom: calc(8px * var(--font-scale)); }
-h3 { margin: calc(12px * var(--font-scale)) 0 calc(6px * var(--font-scale)); }
-.tabs { display: flex; gap: calc(4px * var(--font-scale)); margin-bottom: calc(16px * var(--font-scale)); border-bottom: 1px solid var(--border); flex-wrap: wrap; }
-.tab { padding: calc(8px * var(--font-scale)) calc(16px * var(--font-scale)); cursor: pointer; border: none; background: none; color: var(--muted); font-size: inherit; white-space: nowrap; }
+.tabs { display: flex; gap: calc(4px * var(--font-scale)); margin-bottom: calc(16px * var(--font-scale)); border-bottom: 1px solid var(--border); }
+.tab { padding: calc(8px * var(--font-scale)) calc(16px * var(--font-scale)); cursor: pointer; border: none; background: none; color: var(--muted); font-size: inherit; }
 .tab.active { color: var(--accent); border-bottom: 2px solid var(--accent); }
 .tab:hover { color: var(--text); }
 .panel { display: none; }
@@ -50,15 +47,6 @@ h3 { margin: calc(12px * var(--font-scale)) 0 calc(6px * var(--font-scale)); }
 .result-content { font-weight: 600; }
 .result-score { color: var(--accent); font-size: 0.9em; white-space: nowrap; margin-left: 12px; }
 .result-meta { color: var(--muted); font-size: 0.85em; margin-top: 2px; }
-.info-box { margin: 12px 0; padding: 10px; border-left: 3px solid var(--accent); border-radius: 4px; background: rgba(88,166,255,0.08); }
-.info-box.purple { border-left-color: var(--purple); background: rgba(108,92,231,0.08); }
-.info-box.green { border-left-color: var(--success); background: rgba(0,230,118,0.08); }
-.info-box.orange { border-left-color: var(--orange); background: rgba(210,153,29,0.08); }
-.endpoint-grid { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; font-size: calc(11px * var(--font-scale)); background: var(--bg); padding: 8px; border-radius: 4px; }
-.endpoint-method { color: var(--orange); font-family: monospace; }
-.endpoint-path { color: var(--green); font-family: monospace; }
-.endpoint-desc { color: var(--muted); }
-code { background: var(--bg); padding: 1px 5px; border-radius: 3px; font-size: 0.9em; }
 </style>
 </head>
 <body>
@@ -70,7 +58,6 @@ code { background: var(--bg); padding: 1px 5px; border-radius: 3px; font-size: 0
   <button class="tab" onclick="showTab('layer2')">Layer 2: Semantic</button>
   <button class="tab" onclick="showTab('layer3')">Layer 3-5</button>
   <button class="tab" onclick="showTab('search')">🔍 Search</button>
-  <button class="tab" onclick="showTab('how')">❓ How</button>
 </div>
 
 <div id="overview" class="panel active">
@@ -81,9 +68,6 @@ code { background: var(--bg); padding: 1px 5px; border-radius: 3px; font-size: 0
     <div class="stat"><span class="stat-label">Hot Cache Items</span><span class="stat-value" id="hot-cache-count">-</span></div>
     <div class="stat"><span class="stat-label">Categories</span><span class="stat-value" id="categories">-</span></div>
     <div class="stat"><span class="stat-label">Embedding Model</span><span class="stat-value" id="embedding-model">-</span></div>
-    <div class="stat"><span class="stat-label">Uptime</span><span class="stat-value" id="uptime">-</span></div>
-    <div class="stat"><span class="stat-label">Junk Purged</span><span class="stat-value" id="junk-purged">-</span></div>
-    <div class="stat"><span class="stat-label">Dedup Merges</span><span class="stat-value" id="dedup-merged">-</span></div>
   </div>
 </div>
 
@@ -107,39 +91,12 @@ code { background: var(--bg); padding: 1px 5px; border-radius: 3px; font-size: 0
 
 <div id="layer3" class="panel">
   <div class="card">
-    <h2>Layers 3-5: Live Promotion Pipeline</h2>
-    <p style="color:var(--muted);margin-bottom:12px">
-      All 5 layers are active. Memories auto-promote based on recall frequency and importance.
+    <h2>Layers 3-5: Status</h2>
+    <p style="color:var(--muted)">
+      <strong>Layer 3 (Procedural):</strong> Planned — will index skills for task-type matching<br>
+      <strong>Layer 4 (Episodic):</strong> Planned — FTS5 conversation transcript search<br>
+      <strong>Layer 5 (Meta/Reflective):</strong> Planned — periodic summarization → fact extraction
     </p>
-    <div class="stat"><span class="stat-label">Layer 3: Procedural</span><span class="stat-value" id="l3-count">-</span></div>
-    <div class="stat"><span class="stat-label">Layer 4: Episodic</span><span class="stat-value" id="l4-count">-</span></div>
-    <div class="stat"><span class="stat-label">Layer 5: Reflection</span><span class="stat-value" id="l5-count">-</span></div>
-    <div class="stat"><span class="stat-label">Consolidation Thread</span><span class="stat-value" id="cons-status">-</span></div>
-  </div>
-  <div class="card">
-    <h3>Promotion Thresholds</h3>
-    <table style="width:100%;border-collapse:collapse;font-size:0.9em">
-      <tr style="border-bottom:1px solid var(--border)">
-        <th style="text-align:left;padding:4px 8px;color:var(--muted)">Promotion</th>
-        <th style="text-align:left;padding:4px 8px;color:var(--muted)">Min Recalls</th>
-        <th style="text-align:left;padding:4px 8px;color:var(--muted)">Min Importance</th>
-      </tr>
-      <tr style="border-bottom:1px solid var(--border)">
-        <td style="padding:4px 8px">L2 → L3 (Procedural)</td>
-        <td style="padding:4px 8px">2</td>
-        <td style="padding:4px 8px">0.40</td>
-      </tr>
-      <tr style="border-bottom:1px solid var(--border)">
-        <td style="padding:4px 8px">L3 → L4 (Episodic)</td>
-        <td style="padding:4px 8px">4</td>
-        <td style="padding:4px 8px">0.55</td>
-      </tr>
-      <tr>
-        <td style="padding:4px 8px">L4 → L5 (Reflection)</td>
-        <td style="padding:4px 8px">8</td>
-        <td style="padding:4px 8px">0.70</td>
-      </tr>
-    </table>
   </div>
 </div>
 
@@ -155,192 +112,32 @@ code { background: var(--bg); padding: 1px 5px; border-radius: 3px; font-size: 0
   </div>
 </div>
 
-<div id="how" class="panel">
-  <div class="card">
-    <h2>🧠 How Engram Works</h2>
-    <div style="font-size:calc(13px * var(--font-scale)); line-height: 1.7">
-
-      <h3>5-Layer Memory Architecture</h3>
-      <p>Engram is a self-contained, auto-piloting memory system — no external cron jobs, no manual promotion. Every layer feeds the next automatically.</p>
-
-      <div class="info-box">
-        <strong>Layer 1: Hot Cache</strong> — Always-injected, high-priority context<br>
-        <span style="color:var(--muted)">Auto-populated from every <code>/remember</code> write and every <code>/recall</code> top-hit. Last 30 kept, last 15 returned. Persisted to disk on shutdown.</span>
-      </div>
-
-      <div class="info-box">
-        <strong>Layer 2: Semantic Index</strong> — ChromaDB vector store<br>
-        <span style="color:var(--muted)">All new memories land here. Queried by embedding similarity (all-MiniLM-L6-v2, 384-dim cosine distance). Dedup merges at similarity ≥ 0.85. <code>POST /remember</code> writes here.</span>
-      </div>
-
-      <div class="info-box purple">
-        <strong>Layer 3: Procedural</strong> — Workflows &amp; patterns<br>
-        <span style="color:var(--muted)">Auto-promoted from L2 when recalled ≥ <strong>2 times</strong> with importance ≥ <strong>0.40</strong>. Stores reusable procedures, skill schemas, how-to guides. Access via <code>POST /procedures/search</code>.</span>
-      </div>
-
-      <div class="info-box green">
-        <strong>Layer 4: Episodic</strong> — Session history &amp; events<br>
-        <span style="color:var(--muted)">Auto-promoted from L3 when recalled ≥ <strong>4 times</strong> with importance ≥ <strong>0.55</strong>. Timestamped summaries of decisions, outcomes, file changes. Ingested via <code>POST /sessions/complete</code>.</span>
-      </div>
-
-      <div class="info-box orange">
-        <strong>Layer 5: Reflection</strong> — Hardened insights<br>
-        <span style="color:var(--muted)">Auto-promoted from L4 when recalled ≥ <strong>8 times</strong> with importance ≥ <strong>0.70</strong>. Self-improvement patterns, corrections, meta-learning. Stored via <code>POST /reflect</code>.</span>
-      </div>
-
-      <h3>Automation Pipeline (Zero Maintenance)</h3>
-      <ul style="color:var(--muted); font-size: calc(12px * var(--font-scale)); padding-left: 20px;">
-        <li><strong>Dedup-on-write:</strong> every <code>/remember</code> checks semantic similarity — if ≥0.85 match found, importance is boosted instead of duplicating</li>
-        <li><strong>Auto-consolidation:</strong> daemon thread runs every <strong>30 min</strong> — purges junk, decays memories &gt;30 days old, removes entries below 0.05 importance</li>
-        <li><strong>Junk rejection:</strong> bare markdown headers, test debris, keymash strings, loading-bar artifacts — all rejected before they enter ChromaDB</li>
-        <li><strong>Layer promotion:</strong> frequently recalled memories auto-graduate L2→L3→L4→L5 based on <code>access_count × importance</code></li>
-        <li><strong>L1 persistence:</strong> hot cache saves/loads from <code>l1_hot_cache.json</code> on shutdown/startup</li>
-        <li><strong>Unified recall:</strong> one <code>POST /recall</code> searches all 5 layers, ranked by <code>combined_score = semantic×0.6 + importance×0.4</code></li>
-      </ul>
-
-      <h3>API Reference</h3>
-      <div class="endpoint-grid">
-        <span class="endpoint-method">GET</span> <span class="endpoint-path">/health</span> <span class="endpoint-desc">Server status, layer counts, dedup/junk stats, uptime</span>
-        <span class="endpoint-method">GET</span> <span class="endpoint-path">/stats</span> <span class="endpoint-desc">Full memory stats with layer breakdowns</span>
-        <span class="endpoint-method">GET</span> <span class="endpoint-path">/metrics</span> <span class="endpoint-desc">Query analytics, hit rates, merge rates, latency</span>
-        <span class="endpoint-method">GET</span> <span class="endpoint-path">/layers</span> <span class="endpoint-desc">List all available layers with counts</span>
-        <span class="endpoint-method">GET</span> <span class="endpoint-path">/distribution</span> <span class="endpoint-desc">Category distribution across layers</span>
-        <span class="endpoint-method">GET</span> <span class="endpoint-path">/entities</span> <span class="endpoint-desc">Named entities extracted from memories</span>
-        <span class="endpoint-method">GET</span> <span class="endpoint-path">/sessions/timeline</span> <span class="endpoint-desc">Session timeline by day (L4)</span>
-        <span class="endpoint-method">GET</span> <span class="endpoint-path">/related/{id}</span> <span class="endpoint-desc">Semantically related memories to a given ID</span>
-        <span class="endpoint-method">GET</span> <span class="endpoint-path">/memory/{id}</span> <span class="endpoint-desc">Fetch single memory with full metadata</span>
-        <span class="endpoint-method">GET</span> <span class="endpoint-path">/export</span> <span class="endpoint-desc">Export all memories as JSON (backup/round-trip)</span>
-        <span class="endpoint-method">POST</span> <span class="endpoint-path">/remember</span> <span class="endpoint-desc">Store a memory with dedup + junk detection</span>
-        <span class="endpoint-method">POST</span> <span class="endpoint-path">/recall</span> <span class="endpoint-desc">Unified cross-layer semantic search</span>
-        <span class="endpoint-method">POST</span> <span class="endpoint-path">/forget</span> <span class="endpoint-desc">Delete memory by ID</span>
-        <span class="endpoint-method">POST</span> <span class="endpoint-path">/consolidate</span> <span class="endpoint-desc">Manual consolidation trigger</span>
-        <span class="endpoint-method">POST</span> <span class="endpoint-path">/procedures/remember</span> <span class="endpoint-desc">Store a workflow/procedure (L3)</span>
-        <span class="endpoint-method">POST</span> <span class="endpoint-path">/procedures/search</span> <span class="endpoint-desc">Search procedures</span>
-        <span class="endpoint-method">POST</span> <span class="endpoint-path">/procedures/list</span> <span class="endpoint-desc">List all procedures</span>
-        <span class="endpoint-method">POST</span> <span class="endpoint-path">/episodes/remember</span> <span class="endpoint-desc">Store a session episode (L4)</span>
-        <span class="endpoint-method">POST</span> <span class="endpoint-path">/episodes/search</span> <span class="endpoint-desc">Search episodes</span>
-        <span class="endpoint-method">POST</span> <span class="endpoint-path">/episodes/list</span> <span class="endpoint-desc">List all episodes with metadata</span>
-        <span class="endpoint-method">POST</span> <span class="endpoint-path">/sessions/complete</span> <span class="endpoint-desc">Auto-feed session summary → L4</span>
-        <span class="endpoint-method">POST</span> <span class="endpoint-path">/reflect</span> <span class="endpoint-desc">Store a self-reflection/insight (L5)</span>
-        <span class="endpoint-method">POST</span> <span class="endpoint-path">/reflections/search</span> <span class="endpoint-desc">Search reflections</span>
-        <span class="endpoint-method">POST</span> <span class="endpoint-path">/reflections/list</span> <span class="endpoint-desc">List all reflections</span>
-        <span class="endpoint-method">POST</span> <span class="endpoint-path">/skills/search</span> <span class="endpoint-desc">Semantic skill search</span>
-        <span class="endpoint-method">POST</span> <span class="endpoint-path">/skills/list</span> <span class="endpoint-desc">List all indexed skills</span>
-        <span class="endpoint-method">POST</span> <span class="endpoint-path">/skills/index</span> <span class="endpoint-desc">Re-index all skills from disk</span>
-      </div>
-
-      <h3>Running Engram</h3>
-      <div style="font-size:calc(11px * var(--font-scale)); background: var(--bg); padding: 12px; border-radius: 4px; font-family: monospace;">
-        <div># Local (Python)</div>
-        <div style="color:var(--green)">pip install -e .</div>
-        <div style="color:var(--green)">python -m engram.server --port 8092</div>
-        <div>&nbsp;</div>
-        <div># Docker</div>
-        <div style="color:var(--green)">docker build -t engram:latest .</div>
-        <div style="color:var(--green)">docker run -d --name engram -p 8092:8092 \</div>
-        <div style="color:var(--green)">  -v engram_data:/data/engram engram:latest</div>
-        <div>&nbsp;</div>
-        <div># CI/CD (GitLab → GHCR → Deploy)</div>
-        <div style="color:var(--muted)">git push → GitLab CI builds → GHCR → deploy script pulls &amp; restarts</div>
-      </div>
-
-      <h3>Environment Variables</h3>
-      <table style="width:100%;border-collapse:collapse;font-size:0.9em">
-        <tr style="border-bottom:1px solid var(--border)">
-          <th style="text-align:left;padding:4px 8px;color:var(--muted)">Variable</th>
-          <th style="text-align:left;padding:4px 8px;color:var(--muted)">Default</th>
-          <th style="text-align:left;padding:4px 8px;color:var(--muted)">Description</th>
-        </tr>
-        <tr style="border-bottom:1px solid var(--border)">
-          <td style="padding:4px 8px"><code>ENGRAM_DATA_DIR</code></td>
-          <td style="padding:4px 8px"><code>~/.hermes/engram_data/</code></td>
-          <td style="padding:4px 8px;color:var(--muted)">ChromaDB persistence path</td>
-        </tr>
-        <tr style="border-bottom:1px solid var(--border)">
-          <td style="padding:4px 8px"><code>ENGRAM_HOST</code></td>
-          <td style="padding:4px 8px"><code>127.0.0.1</code></td>
-          <td style="padding:4px 8px;color:var(--muted)">Bind address</td>
-        </tr>
-        <tr>
-          <td style="padding:4px 8px"><code>ENGRAM_SKILLS_DIR</code></td>
-          <td style="padding:4px 8px"><code>.hermes/skills/</code></td>
-          <td style="padding:4px 8px;color:var(--muted)">Skills directory for indexing</td>
-        </tr>
-      </table>
-
-      <h3>Dedup &amp; Consolidation</h3>
-      <table style="width:100%;border-collapse:collapse;font-size:0.9em">
-        <tr style="border-bottom:1px solid var(--border)">
-          <th style="text-align:left;padding:4px 8px;color:var(--muted)">Feature</th>
-          <th style="text-align:left;padding:4px 8px;color:var(--muted)">Threshold</th>
-          <th style="text-align:left;padding:4px 8px;color:var(--muted)">Behavior</th>
-        </tr>
-        <tr style="border-bottom:1px solid var(--border)">
-          <td style="padding:4px 8px">Semantic dedup</td>
-          <td style="padding:4px 8px">≥ 0.85 cosine</td>
-          <td style="padding:4px 8px;color:var(--muted)">Merge + boost importance +0.05 (cap at 1.0)</td>
-        </tr>
-        <tr style="border-bottom:1px solid var(--border)">
-          <td style="padding:4px 8px">Junk rejection</td>
-          <td style="padding:4px 8px">Heuristic</td>
-          <td style="padding:4px 8px;color:var(--muted)">Bare headers, test words, keymash, loading bars — rejected at write time</td>
-        </tr>
-        <tr style="border-bottom:1px solid var(--border)">
-          <td style="padding:4px 8px">Consolidation interval</td>
-          <td style="padding:4px 8px">30 min</td>
-          <td style="padding:4px 8px;color:var(--muted)">Background daemon thread</td>
-        </tr>
-        <tr>
-          <td style="padding:4px 8px">Decay window</td>
-          <td style="padding:4px 8px">30 days</td>
-          <td style="padding:4px 8px;color:var(--muted)">Memories untouched for 30+ days lose importance; purged below 0.05</td>
-        </tr>
-      </table>
-
-    </div>
-  </div>
-</div>
-
 <script>
 function showTab(name) {
   document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
   document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
-  var idx = {'overview':1,'layer1':2,'layer2':3,'layer3':4,'search':5,'how':6}[name];
+  var idx = {'overview':1,'layer1':2,'layer2':3,'layer3':4,'search':5}[name];
   document.querySelector('.tab:nth-child('+idx+')').classList.add('active');
   document.getElementById(name).classList.add('active');
   if (name === 'layer1') refreshLayer1();
   if (name === 'layer2') refreshLayer2();
-  if (name === 'layer3') refreshLayer3();
 }
 
 async function refresh() {
   try {
-    var resp = await fetch('/health');
-    var health = await resp.json();
-    document.getElementById('status').textContent = health.status === 'ok' ? '🟢 Running' : '🟡 Degraded';
-    document.getElementById('status').style.color = health.status === 'ok' ? 'var(--green)' : 'var(--orange)';
-    document.getElementById('junk-purged').textContent = health.junk_cleanup ? health.junk_cleanup.total_purged : 0;
-    document.getElementById('dedup-merged').textContent = health.dedup ? health.dedup.merged_total : 0;
-    if (health.uptime_seconds) {
-      var u = health.uptime_seconds;
-      var days = Math.floor(u / 86400);
-      var hrs = Math.floor((u % 86400) / 3600);
-      var mins = Math.floor((u % 3600) / 60);
-      document.getElementById('uptime').textContent = days + 'd ' + hrs + 'h ' + mins + 'm';
-    }
-  } catch(e) {
-    document.getElementById('status').textContent = '🔴 Offline';
-    document.getElementById('status').style.color = 'var(--orange)';
-  }
-  try {
     var resp = await fetch('/stats');
     var stats = await resp.json();
+    document.getElementById('status').textContent = 'Running';
+    document.getElementById('status').style.color = 'var(--green)';
     document.getElementById('total-memories').textContent = stats.semantic_index.total_memories;
     document.getElementById('hot-cache-count').textContent = stats.hot_cache_size;
     document.getElementById('categories').textContent = stats.semantic_index.categories.join(', ') || 'none';
     document.getElementById('embedding-model').textContent = stats.semantic_index.embedding_model;
     window._stats = stats;
-  } catch(e) {}
+  } catch(e) {
+    document.getElementById('status').textContent = 'Offline';
+    document.getElementById('status').style.color = 'var(--orange)';
+  }
 }
 
 async function refreshLayer1() {
@@ -373,22 +170,6 @@ async function refreshLayer2() {
     document.getElementById('l2-categories').textContent = stats.semantic_index.categories.join(', ') || 'none';
     document.getElementById('l2-model').textContent = stats.semantic_index.embedding_model;
     document.getElementById('l2-dims').textContent = stats.semantic_index.embedding_dims;
-  } catch(e) {}
-}
-
-async function refreshLayer3() {
-  try {
-    var resp = await fetch('/health');
-    var h = await resp.json();
-    if (h.layers) {
-      document.getElementById('l3-count').textContent = (h.layers['3'] ? h.layers['3'].count : 0);
-      document.getElementById('l4-count').textContent = (h.layers['4'] ? h.layers['4'].count : 0);
-      document.getElementById('l5-count').textContent = (h.layers['5'] ? h.layers['5'].count : 0);
-    }
-    if (h.checks && h.checks.consolidation) {
-      var c = h.checks.consolidation;
-      document.getElementById('cons-status').textContent = c.thread_alive ? '🟢 Alive' : '🔴 Dead';
-    }
   } catch(e) {}
 }
 
